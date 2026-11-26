@@ -26,8 +26,9 @@ var billingProducts = map[string]string{
 	"cks":            "CKS",
 	"redis":          "Redis Cluster",
 	"docker":         "Docker",
+	"stateguard":     "StateGuard",
 }
-var billingResources = []string{"cpu", "ram", "ssd", "cks", "redis", "docker", "lb", "transfer", "backup", "ipv4", "volume", "efs", "s3", "app"}
+var billingResources = []string{"cpu", "ram", "ssd", "cks", "redis", "docker", "lb", "transfer", "backup", "ipv4", "volume", "efs", "s3", "app", "stateguard_storage"}
 var billingGateways = map[string]bool{
 	"none": true, "manual": true, "stripe": true, "sslcommerz": true,
 	"bkash": true, "nagad": true,
@@ -292,10 +293,10 @@ func billingProductLabel(id string) string {
 	return id
 }
 func billingResourceLabels() map[string]string {
-	return map[string]string{"cpu": "vCPU", "ram": "RAM", "ssd": "SSD", "transfer": "Transfer", "backup": "Backup", "ipv4": "IPv4", "volume": "Volume", "efs": "EFS", "s3": "S3", "lb": "Load balancer", "cks": "CKS", "redis": "Redis Cluster", "docker": "Docker", "app": "Application"}
+	return map[string]string{"cpu": "vCPU", "ram": "RAM", "ssd": "SSD", "transfer": "Transfer", "backup": "Backup", "ipv4": "IPv4", "volume": "Volume", "efs": "EFS", "s3": "S3", "lb": "Load balancer", "cks": "CKS", "redis": "Redis Cluster", "docker": "Docker", "app": "Application", "stateguard_storage": "StateGuard storage"}
 }
 func billingResourceUnits() map[string]string {
-	return map[string]string{"cpu": "vCPU", "ram": "GB", "ssd": "GB", "transfer": "GB", "backup": "GB", "ipv4": "address", "volume": "GB", "efs": "GB", "s3": "GB", "lb": "balancer", "cks": "CKS cluster", "redis": "Redis cluster", "docker": "Docker app", "app": "app"}
+	return map[string]string{"cpu": "vCPU", "ram": "GB", "ssd": "GB", "transfer": "GB", "backup": "GB", "ipv4": "address", "volume": "GB", "efs": "GB", "s3": "GB", "lb": "balancer", "cks": "CKS cluster", "redis": "Redis cluster", "docker": "Docker app", "app": "app", "stateguard_storage": "GB"}
 }
 func defaultBillingResources(currency string) []billingResource {
 	units := billingResourceUnits()

@@ -57,6 +57,8 @@ func quotaLimit(p licensePlan, resource string) int64 {
 		optional = p.MaxVolumes
 	case "storage":
 		optional = p.MaxStorageGB
+	case "stateguard-storage":
+		optional = p.MaxStateGuardStorageGB
 	case "s3-connections":
 		optional = p.MaxS3Connections
 	case "applications":
@@ -101,9 +103,9 @@ func quotaLimit(p licensePlan, resource string) int64 {
 		return 0
 	}
 	if optional == nil {
-		// DNS, CKS, Docker and Redis Cluster shipped after existing plans. Unspecified
+		// DNS, CKS, Docker, Redis and StateGuard shipped after existing plans. Unspecified
 		// values stay unlimited so current controllers keep operating until CloFix sets a limit.
-		if resource == "dns-zones" || resource == "dns-records" || resource == "kubernetes-clusters" || resource == "kubernetes-nodes" || resource == "kubernetes-node-pools" || resource == "docker-containers" || resource == "docker-applications" || resource == "docker-compose" || resource == "docker-workers" || resource == "docker-volumes" || resource == "docker-backups" || resource == "redis-clusters" {
+		if resource == "dns-zones" || resource == "dns-records" || resource == "kubernetes-clusters" || resource == "kubernetes-nodes" || resource == "kubernetes-node-pools" || resource == "docker-containers" || resource == "docker-applications" || resource == "docker-compose" || resource == "docker-workers" || resource == "docker-volumes" || resource == "docker-backups" || resource == "redis-clusters" || resource == "stateguard-storage" {
 			return -1
 		}
 		return 0
@@ -194,6 +196,20 @@ func (s *Server) quotaUsed(resource string) (int64, error) {
 		return s.dockerQuotaUsed(resource), nil
 	case "redis-clusters":
 		return s.redisClusterQuotaUsed(), nil
+	case "stateguard-storage":
+		used, err := s.stateGuardStorageUsed()
+		if err != nil {
+			return 0, err
+		}
+		// quotaLimit is GiB; report used in GiB (ceil)
+		if used <= 0 {
+			return 0, nil
+		}
+		gb := used >> 30
+		if used&(1<<30-1) != 0 {
+			gb++
+		}
+		return gb, nil
 	}
 	return 0, fmt.Errorf("unknown quota resource")
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/clofix/filevps/admin/internal/store"
 	"github.com/clofix/filevps/worker/pkg/proto"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
@@ -67,7 +68,9 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "SSH port is not assigned")
 		return
 	}
-	if protectionEnabled(inst.Spec) {
+	// Protection Mode blocks direct shells unless Secure SSH OTP gateway is on
+	// (OTP + LayerGuard authorize the temporary admin write layer).
+	if protectionEnabled(inst.Spec) && !sshSecureEnabled(inst.Spec) {
 		fail(w, http.StatusConflict, "disable Protection Mode before opening a shell")
 		return
 	}
@@ -95,7 +98,7 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		auth.Rows = 24
 	}
 
-	clientConfig, err := buildSSHClientConfig(auth, inst.Spec)
+	clientConfig, err := s.buildSSHClientConfig(auth, inst, p)
 	if err != nil {
 		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: err.Error()})
 		return
@@ -143,7 +146,13 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: "shell start failed: " + err.Error()})
 		return
 	}
-	writeTerminalJSON(conn, terminalControlMsg{Type: "ready"})
+	ready := terminalControlMsg{Type: "ready"}
+	if sshSecureEnabled(inst.Spec) {
+		if active, err := s.sshSecure().Repo.ListSessions(id, []string{"active"}, 1); err == nil && len(active) > 0 {
+			ready.Msg = "session:" + active[0].ID
+		}
+	}
+	writeTerminalJSON(conn, ready)
 	s.audit(r, "instance.terminal", id, "shell opened", nil)
 
 	done := make(chan struct{})
@@ -178,13 +187,15 @@ func readTerminalAuth(conn *websocket.Conn) (terminalAuthMsg, error) {
 	return terminalAuthMsg{}, fmt.Errorf("auth message missing")
 }
 
-func buildSSHClientConfig(auth terminalAuthMsg, spec proto.InstanceSpec) (*ssh.ClientConfig, error) {
+func (s *Server) buildSSHClientConfig(auth terminalAuthMsg, inst store.Instance, p iamPrincipal) (*ssh.ClientConfig, error) {
+	spec := inst.Spec
 	method := strings.ToLower(strings.TrimSpace(auth.Method))
 	cfg := &ssh.ClientConfig{
 		User:            "root",
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-		Timeout:         12 * time.Second,
+		Timeout:         20 * time.Second,
 	}
+	otpInteractive := s.sshOTPKeyboardInteractive(inst, p, auth.Password)
 	switch method {
 	case "password", "pam":
 		if !spec.PasswordAuth {
@@ -194,17 +205,10 @@ func buildSSHClientConfig(auth terminalAuthMsg, spec proto.InstanceSpec) (*ssh.C
 			return nil, fmt.Errorf("password is required for PAM login")
 		}
 		pw := auth.Password
-		// Guests use sshd PasswordAuthentication (UsePAM no). Keep
-		// keyboard-interactive as a fallback for older PAM-enabled drop-ins.
+		// With Secure SSH, password is first factor; keyboard-interactive completes OTP.
 		cfg.Auth = []ssh.AuthMethod{
 			ssh.Password(pw),
-			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
-				ans := make([]string, len(questions))
-				for i := range questions {
-					ans[i] = pw
-				}
-				return ans, nil
-			}),
+			ssh.KeyboardInteractive(otpInteractive),
 		}
 	case "pem", "key":
 		if strings.TrimSpace(spec.SSHAuthorizedKey) == "" && !spec.PasswordAuth {
@@ -226,11 +230,56 @@ func buildSSHClientConfig(auth terminalAuthMsg, spec proto.InstanceSpec) (*ssh.C
 				return nil, fmt.Errorf("this private key does not match the VPS authorized_keys; use the PEM downloaded when the VPS was created")
 			}
 		}
-		cfg.Auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+		cfg.Auth = []ssh.AuthMethod{ssh.PublicKeys(signer), ssh.KeyboardInteractive(otpInteractive)}
 	default:
 		return nil, fmt.Errorf("method must be password or pem")
 	}
 	return cfg, nil
+}
+
+// sshOTPKeyboardInteractive answers CloFix Secure SSH OTP prompts by generating
+// a dashboard OTP for the pending challenge (admin already authenticated + MFA).
+func (s *Server) sshOTPKeyboardInteractive(inst store.Instance, p iamPrincipal, fallback string) func(string, string, []string, []bool) ([]string, error) {
+	return func(name, instruction string, questions []string, _ []bool) ([]string, error) {
+		ans := make([]string, len(questions))
+		for i, q := range questions {
+			joined := strings.ToUpper(q + " " + instruction + " " + name)
+			if sshSecureEnabled(inst.Spec) && (strings.Contains(joined, "OTP") || strings.Contains(joined, "CHALLENGE ID")) {
+				chalID := extractSSHChallengeID(instruction + "\n" + name + "\n" + q)
+				if chalID == "" {
+					pending, err := s.sshSecure().Repo.ListChallenges(inst.ID, []string{"pending", "otp_ready"}, 1)
+					if err != nil || len(pending) == 0 {
+						return nil, fmt.Errorf("no pending SSH challenge for OTP")
+					}
+					chalID = pending[0].ID
+				}
+				code, _, err := s.sshSecure().GenerateOTP(chalID, p.UserID, inst.AccountID, inst.ID)
+				if err != nil {
+					return nil, fmt.Errorf("SSH OTP: %w", err)
+				}
+				ans[i] = code
+				continue
+			}
+			ans[i] = fallback
+		}
+		return ans, nil
+	}
+}
+
+func extractSSHChallengeID(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.Index(strings.ToLower(line), "challenge id:"); i >= 0 {
+			id := strings.TrimSpace(line[i+len("challenge id:"):])
+			if strings.HasPrefix(id, "ssch-") {
+				return strings.Fields(id)[0]
+			}
+		}
+		if strings.HasPrefix(line, "ssch-") {
+			return strings.Fields(line)[0]
+		}
+	}
+	return ""
 }
 
 func mapSSHDialError(err error, auth terminalAuthMsg) string {

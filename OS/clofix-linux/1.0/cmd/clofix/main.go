@@ -3,15 +3,18 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/clofix/clofix-linux/internal/agent"
 	"github.com/clofix/clofix-linux/internal/config"
 	"github.com/clofix/clofix-linux/internal/events"
 	"github.com/clofix/clofix-linux/internal/firewall"
+	"github.com/clofix/clofix-linux/internal/hostclient"
 	"github.com/clofix/clofix-linux/internal/policy"
 	"github.com/clofix/clofix-linux/internal/process"
 	"github.com/clofix/clofix-linux/internal/response"
@@ -40,6 +43,8 @@ func main() {
 		err = cmdUpdate(args)
 	case "security":
 		err = cmdSecurity(cfg, args)
+	case "stateguard":
+		err = cmdStateGuard(cfg, args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -63,7 +68,64 @@ func usage() {
   security mode list|enable <standard|strict|immutable>
   security autopilot status|enable
   security rollback
+  stateguard status|init|diff|capture|verify|request-commit
+    (host-proxied; auto-wired when VPS is created/started)
 `)
+}
+
+func instanceID() string {
+	b, err := os.ReadFile("/etc/clofix/instance-id")
+	if err != nil {
+		return "local"
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return "local"
+	}
+	return id
+}
+
+// cmdStateGuard proxies StateGuard commands to the worker Host API.
+func cmdStateGuard(cfg config.Config, args []string) error {
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	tenant := instanceID()
+	switch sub {
+	case "status", "init", "diff", "capture", "verify", "request-commit":
+		if !cfg.HostAPI.Enabled || cfg.HostAPI.Endpoint == "" {
+			return fmt.Errorf("Host API not configured — restart this VPS once after worker upgrade (injected automatically on create/start)")
+		}
+		client := hostclient.Client{
+			Endpoint:  cfg.HostAPI.Endpoint,
+			TokenPath: cfg.HostAPI.TokenPath,
+			HTTP:      &http.Client{Timeout: 120 * time.Second},
+		}
+		action := "stateguard-" + sub
+		payload := map[string]any{}
+		if sub == "request-commit" && len(args) > 1 {
+			payload["message"] = strings.Join(args[1:], " ")
+		}
+		resp, err := client.Call(action, tenant, payload)
+		if err != nil {
+			return err
+		}
+		if !resp.OK {
+			return fmt.Errorf("%s", resp.Message)
+		}
+		if len(resp.Data) > 0 {
+			b, _ := json.MarshalIndent(resp.Data, "", "  ")
+			fmt.Println(string(b))
+		} else {
+			fmt.Println(resp.Message)
+		}
+		return nil
+	case "disable", "off", "heal", "activate", "push", "commit", "rollback", "quarantine":
+		return fmt.Errorf("UNSUPPORTED: stateguard %s is dashboard/host-only", sub)
+	default:
+		return fmt.Errorf("usage: clofix stateguard status|init|diff|capture|verify|request-commit")
+	}
 }
 
 func printVersion() {
@@ -83,6 +145,9 @@ func printInfo() {
 	printVersion()
 	fmt.Println("Kernel:", uname())
 	fmt.Println("Arch:", runtimeGOARCH())
+	if id := instanceID(); id != "local" {
+		fmt.Println("Instance:", id)
+	}
 }
 
 func printStatus(cfg config.Config) error {

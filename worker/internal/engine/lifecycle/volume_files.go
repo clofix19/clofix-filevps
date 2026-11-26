@@ -70,17 +70,35 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 	if err := e.ensureVolumeMounted(req.VolumeID); err != nil {
 		return proto.VolumeFileResult{}, err
 	}
-	parts, err := volumePathParts(req.Path, req.Action == "list" || req.Action == "archive")
+	return manageRootFile(root, "volume", req.Action, req.Path, req.Dest, req.Content, req.Recursive)
+}
+
+// ManageInstanceFile browses/edits the VPS merged rootfs (guest filesystem) with the same
+// openat + O_NOFOLLOW confinement as volume explorer.
+func (e *Engine) ManageInstanceFile(req proto.InstanceFileRequest) (proto.VolumeFileResult, error) {
+	if req.InstanceID == "" || strings.Contains(req.InstanceID, "/") || strings.Contains(req.InstanceID, "..") {
+		return proto.VolumeFileResult{}, errors.New("invalid instance id")
+	}
+	root := e.merged(req.InstanceID)
+	st, err := os.Stat(root)
+	if err != nil || !st.IsDir() {
+		return proto.VolumeFileResult{}, errors.New("instance rootfs is not mounted; start the VPS first")
+	}
+	return manageRootFile(root, "instance", req.Action, req.Path, req.Dest, req.Content, req.Recursive)
+}
+
+func manageRootFile(root, label, action, path, dest string, content []byte, recursive bool) (proto.VolumeFileResult, error) {
+	parts, err := volumePathParts(path, action == "list" || action == "archive")
 	if err != nil {
 		return proto.VolumeFileResult{}, err
 	}
 	rootFD, err := syscall.Open(root, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return proto.VolumeFileResult{}, fmt.Errorf("open volume: %w", err)
+		return proto.VolumeFileResult{}, fmt.Errorf("open %s root: %w", label, err)
 	}
 	defer syscall.Close(rootFD)
 
-	switch req.Action {
+	switch action {
 	case "list":
 		fd, err := openVolumeDir(rootFD, parts)
 		if err != nil {
@@ -123,7 +141,7 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 		defer syscall.Close(parentFD)
 		fd, err := syscall.Openat(parentFD, name, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 		if err != nil {
-			return proto.VolumeFileResult{}, fmt.Errorf("open volume file: %w", err)
+			return proto.VolumeFileResult{}, fmt.Errorf("open %s file: %w", label, err)
 		}
 		f := os.NewFile(uintptr(fd), name)
 		defer f.Close()
@@ -137,16 +155,16 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 		if st.Size() > maxVolumeFileBytes {
 			return proto.VolumeFileResult{}, errors.New("file exceeds the 4 MB explorer limit")
 		}
-		content, err := io.ReadAll(io.LimitReader(f, maxVolumeFileBytes+1))
+		body, err := io.ReadAll(io.LimitReader(f, maxVolumeFileBytes+1))
 		if err != nil {
 			return proto.VolumeFileResult{}, err
 		}
-		if len(content) > maxVolumeFileBytes {
+		if len(body) > maxVolumeFileBytes {
 			return proto.VolumeFileResult{}, errors.New("file exceeds the 4 MB explorer limit")
 		}
-		return proto.VolumeFileResult{Content: content}, nil
+		return proto.VolumeFileResult{Content: body}, nil
 	case "write":
-		if len(req.Content) > maxVolumeFileBytes {
+		if len(content) > maxVolumeFileBytes {
 			return proto.VolumeFileResult{}, errors.New("upload exceeds the 4 MB explorer limit")
 		}
 		parentFD, name, err := openVolumeParent(rootFD, parts)
@@ -156,11 +174,11 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 		defer syscall.Close(parentFD)
 		fd, err := syscall.Openat(parentFD, name, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_TRUNC|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o644)
 		if err != nil {
-			return proto.VolumeFileResult{}, fmt.Errorf("write volume file: %w", err)
+			return proto.VolumeFileResult{}, fmt.Errorf("write %s file: %w", label, err)
 		}
 		f := os.NewFile(uintptr(fd), name)
 		defer f.Close()
-		if _, err := f.Write(req.Content); err != nil {
+		if _, err := f.Write(content); err != nil {
 			return proto.VolumeFileResult{}, err
 		}
 		return proto.VolumeFileResult{}, f.Sync()
@@ -172,11 +190,11 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 		defer syscall.Close(parentFD)
 		if err := syscall.Mkdirat(parentFD, name, 0o755); err != nil {
 			if !errors.Is(err, syscall.EEXIST) {
-				return proto.VolumeFileResult{}, fmt.Errorf("create volume folder: %w", err)
+				return proto.VolumeFileResult{}, fmt.Errorf("create %s folder: %w", label, err)
 			}
 			fd, openErr := syscall.Openat(parentFD, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
 			if openErr != nil {
-				return proto.VolumeFileResult{}, fmt.Errorf("volume path already exists and is not a safe directory: %w", openErr)
+				return proto.VolumeFileResult{}, fmt.Errorf("path already exists and is not a safe directory: %w", openErr)
 			}
 			_ = syscall.Close(fd)
 		}
@@ -187,14 +205,14 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 			return proto.VolumeFileResult{}, err
 		}
 		defer syscall.Close(parentFD)
-		if err := removeVolumeEntry(parentFD, name, req.Recursive); err != nil {
+		if err := removeVolumeEntry(parentFD, name, recursive); err != nil {
 			return proto.VolumeFileResult{}, err
 		}
 		return proto.VolumeFileResult{}, nil
 	case "archive":
 		return archiveVolumeFolder(rootFD, parts)
 	case "move":
-		destParts, destErr := volumePathParts(req.Dest, false)
+		destParts, destErr := volumePathParts(dest, false)
 		if destErr != nil {
 			return proto.VolumeFileResult{}, destErr
 		}
@@ -225,11 +243,11 @@ func (e *Engine) ManageVolumeFile(req proto.VolumeFileRequest) (proto.VolumeFile
 			return proto.VolumeFileResult{}, fmt.Errorf("check destination: %w", existErr)
 		}
 		if err := syscall.Renameat(srcParent, srcName, destParent, destName); err != nil {
-			return proto.VolumeFileResult{}, fmt.Errorf("move volume path: %w", err)
+			return proto.VolumeFileResult{}, fmt.Errorf("move %s path: %w", label, err)
 		}
 		return proto.VolumeFileResult{}, nil
 	default:
-		return proto.VolumeFileResult{}, errors.New("unsupported volume file action")
+		return proto.VolumeFileResult{}, fmt.Errorf("unsupported %s file action", label)
 	}
 }
 

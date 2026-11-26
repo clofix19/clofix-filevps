@@ -45,7 +45,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
 .grid.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .card{
-  background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 16px 14px;
+  background:transparent;border:0;border-radius:0;padding:16px 16px 14px;
   min-height:100%;display:flex;flex-direction:column;
 }
 .card strong{display:block;font-size:1rem;margin:0 0 .4rem;color:var(--text)}
@@ -55,8 +55,8 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
 .card code{font-size:.82rem;color:#c7e0dc;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .stat-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:1.15rem 0 0;width:100%}
 .stat{
-  min-width:0;padding:14px 16px;border-radius:10px;border:1px solid var(--line);
-  background:var(--panel);border-left:3px solid var(--brand);
+  min-width:0;padding:14px 16px;border-radius:0;border:0;
+  background:transparent;border-left:3px solid var(--brand);
 }
 .stat b{display:block;font-size:1.4rem;letter-spacing:-.02em;font-weight:700;line-height:1.15}
 .stat span{display:block;color:var(--muted);font-size:.78rem;margin-top:.25rem}
@@ -101,24 +101,57 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
   background:var(--brand);color:var(--ink);font-weight:700;font-size:1rem;
 }
 .mini{font-size:.82rem;color:#667584;margin:.85rem 0 0;align-self:flex-start}
+.flow-figure{
+  margin:0;width:100%;max-height:100%;
+  background:transparent;border:0;border-radius:0;padding:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:0;
+  overflow:hidden;
+}
+.flow-figure img,.flow-figure svg.flow-svg{
+  width:100%;max-width:420px;height:auto;max-height:min(42vh,340px);display:block;border-radius:0;
+  background:transparent;margin:0 auto;
+}
+.flow-figure svg.flow-svg{overflow:hidden}
+.flow-figure figcaption{color:var(--muted);font-size:.75rem;line-height:1.3;text-align:center}
+.grid.split-media{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:14px}
+.grid.split-media > .card{min-height:0}
+.grid.split-media > .flow-figure{min-height:0;align-self:center}
+.slide.dense .grid.split-media{margin-top:.75rem;flex:0 1 auto}
+.flow-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:1rem 0 0;width:100%}
+.flow-steps .card strong{font-size:.92rem}
+@media (max-width:900px){
+  .flow-steps{grid-template-columns:1fr 1fr}
+  .grid.split-media{grid-template-columns:1fr}
+  .flow-figure img,.flow-figure svg.flow-svg{max-height:32vh;max-width:360px}
+}
+@media (max-width:700px){.flow-steps{grid-template-columns:1fr}}
 
 
 .svc-total{display:inline-block;margin-left:.55rem;padding:.15rem .55rem;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--brand);font-size:.78rem;font-weight:700;letter-spacing:.02em;vertical-align:middle}
 .svc-count{display:inline-flex;align-items:center;justify-content:center;min-width:1.4rem;height:1.25rem;margin-left:.4rem;padding:0 .4rem;border-radius:999px;background:rgba(34,197,94,.16);color:var(--brand);font-size:.72rem;font-weight:800;letter-spacing:0;text-transform:none}
 .slide.services .lead{margin:.35rem 0 0;font-size:.95rem;max-width:48rem}
+.slide.services{
+  overflow:hidden;justify-content:flex-start;
+}
+.slide.services .logo.sm{height:28px;margin:0 0 .4rem}
+.slide.services .eyebrow{margin:0 0 .35rem;font-size:.68rem}
+.slide.services h2{font-size:clamp(1.2rem,2.4vw,1.7rem)}
 
-.svc-group{margin:1rem 0 0;width:100%}
+.svc-group{margin:1rem 0 0;width:100%;min-width:0}
 .svc-group h3{font-size:.78rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--brand);margin:0 0 .5rem}
 .svc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;width:100%;align-items:stretch}
 .svc{
-  display:flex;align-items:center;gap:10px;padding:10px 12px;
-  background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:48px;
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  gap:6px;padding:6px 4px;text-align:center;
+  background:transparent;border:0;border-radius:0;min-height:0;min-width:0;
 }
 .svc svg{
-  width:22px;height:22px;flex:0 0 auto;stroke:var(--brand);fill:none;
-  stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;
+  width:36px;height:36px;flex:0 0 auto;stroke:var(--brand);fill:none;
+  stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;margin:0;
 }
-.svc span{font-size:.88rem;font-weight:600;line-height:1.2;color:var(--text)}
+.svc > div{min-width:0;width:100%;display:flex;flex-direction:column;align-items:center;gap:2px}
+.svc span{font-size:.88rem;font-weight:600;line-height:1.15;color:var(--text)}
+.svc em{font-style:normal;font-size:.68rem;line-height:1.2;color:var(--muted);font-weight:500}
 
 
 .slide.dense .eyebrow{margin:0 0 .45rem}
@@ -133,15 +166,56 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
 .slide.dense h2{font-size:clamp(1.4rem,2.8vw,2rem)}
 
 .slide.services h2{margin:0}
-.slide.services .svc-group{margin-top:.75rem}
-.slide.services .svc-group h3{margin:0 0 .4rem}
-.slide.services .svc-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
-.slide.services .svc{min-height:40px;padding:8px 10px}
-.slide.services .svc span{font-size:.82rem}
-.slide.services .svc svg{width:18px;height:18px}
+.slide.services .lead{font-size:.78rem;margin:.2rem 0 0;line-height:1.3}
+.slide.services .svc-group{margin-top:.4rem;flex:0 1 auto}
+.slide.services .svc-group h3{margin:0 0 .25rem;font-size:.7rem}
+.slide.services .svc-grid{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px 8px}
+.slide.services .svc{min-height:0;padding:6px 2px;align-items:center;gap:6px}
+.slide.services .svc span{font-size:.76rem}
+.slide.services .svc em{display:none}
+.slide.services .svc svg{width:40px;height:40px;margin:0}
+.slide.services .mini{margin-top:.35rem;font-size:.7rem;line-height:1.3}
+
+.result-table{width:100%;border-collapse:collapse;margin:.55rem 0 0;font-size:.78rem}
+.result-table th,.result-table td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.result-table th{color:var(--brand);font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;font-weight:700}
+.result-table td{color:var(--muted);line-height:1.35}
+.result-table td:last-child{color:#f87171;font-weight:700;white-space:nowrap}
+.result-table tr:last-child td{border-bottom:0}
+.slide.stateguard{overflow:hidden}
+.slide.stateguard .lead{font-size:clamp(.86rem,1.15vw,.98rem);max-width:52rem;margin:.35rem 0 0}
+.slide.stateguard .grid.split-media{
+  grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);
+  align-items:center;gap:18px;margin-top:.6rem;flex:1 1 auto;min-height:0;
+}
+.slide.stateguard .card{padding:10px 8px 8px;min-width:0}
+.slide.stateguard .flow-figure{
+  overflow:hidden;align-self:center;width:100%;max-width:100%;
+}
+.slide.stateguard .flow-figure svg.flow-svg,
+.slide.stateguard .flow-figure img{
+  width:100%;max-width:520px;height:auto;
+  max-height:min(62vh,520px);display:block;margin:0 auto;
+  background:transparent;image-rendering:auto;
+}
+.slide.stateguard .flow-figure figcaption{font-size:.72rem;margin-top:.4rem}
+.slide.stateguard .result-table{font-size:.74rem;margin-top:.4rem}
+.slide.stateguard .result-table th,.slide.stateguard .result-table td{padding:5px 8px}
+.slide.stateguard .mini{margin-top:.45rem;font-size:.72rem;line-height:1.35}
+@media (max-width:900px){
+  .slide.stateguard .grid.split-media{grid-template-columns:1fr}
+  .slide.stateguard .flow-figure svg.flow-svg,
+  .slide.stateguard .flow-figure img{max-height:min(38vh,320px);max-width:420px}
+}
 @media (max-width:1100px){
-  .slide.services .svc-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .slide.services .svc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .slide.services .svc svg{width:36px;height:36px}
   .stat-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-height:760px){
+  .slide.services{padding-top:16px;padding-bottom:96px}
+  .slide.services .svc svg{width:34px;height:34px}
+  .slide.services .svc span{font-size:.7rem}
 }
 @media (max-width:900px){
   .grid.cols-2,.grid.cols-3,.grid.cols-4,.svc-grid{grid-template-columns:1fr 1fr}
@@ -176,7 +250,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
       <li><span>1</span>Problem with typical cloud VMs</li>
       <li><span>2</span>Our technology and FileVPS</li>
       <li><span>3</span>Low cost and client benefits</li>
-      <li><span>4</span>CloFix Linux, Protection Mode, security</li>
+      <li><span>4</span>CloFix Linux, Protection Mode, StateGuard, Secure SSH OTP</li>
       <li><span>5</span>All services, icons, and next step</li>
     </ol>
   </section>
@@ -224,6 +298,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
           <li>Shared host kernel + namespaces, cgroup, OverlayFS</li>
           <li>CloFix Linux with CloFix Guard</li>
           <li>Protection Mode on by default</li>
+          <li>Secure SSH: key + dashboard OTP for admin write</li>
           <li>One console for compute, data, network, security</li>
         </ul>
       </article>
@@ -356,7 +431,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
         <ul>
           <li>Servers ready in seconds</li>
           <li>One console for compute, data, network, security</li>
-          <li>Protection Mode and WAF for safer defaults</li>
+          <li>Protection Mode + Secure SSH OTP for safer defaults</li>
           <li>IAM and audit for accountability</li>
         </ul>
       </article>
@@ -402,7 +477,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
     <p class="eyebrow">Default security</p>
     <h2>Protection Mode</h2>
-    <p class="lead">Use Protection Mode on FileVPS. Guest root stays read-only by default. Safer production with less risk of accidental or malicious system changes.</p>
+    <p class="lead">Use Protection Mode on FileVPS. Guest root stays read-only by default. Apps keep a read-only layer; verified admins unlock a temporary write layer with SSH key + OTP.</p>
     <div class="grid cols-2">
       <article class="card">
         <strong>What you get</strong>
@@ -411,6 +486,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
           <li>Persistent guest root stays read-only</li>
           <li>`/run`, `/tmp`, `/var/log` stay temporary</li>
           <li>`apt update` still works for indexes</li>
+          <li>Application traffic stays on the read-only layer</li>
           <li>Works with Security Modes templates</li>
         </ul>
       </article>
@@ -420,8 +496,8 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
           <li>Harder for attackers to change system files</li>
           <li>Less risk of accidental OS breakage</li>
           <li>Safer default for public websites</li>
-          <li>Clear change window: turn off only to install packages, then turn back on</li>
-          <li>Pairs with modes: Standard, Hardened, Lockdown, Maintenance, Web Block</li>
+          <li>Stolen SSH keys alone cannot open the admin write layer</li>
+          <li>Clear change window: Challenge ID + dashboard OTP, then logout revokes write</li>
           <li>Processes and network keep running while disk stays locked</li>
         </ul>
       </article>
@@ -430,6 +506,154 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
 
    
   <!-- 11 -->
+  <section class="slide dense stateguard" data-title="StateGuard">
+    <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
+    <p class="eyebrow">Protection Mode · Host isolation</p>
+    <h2>CloFix StateGuard – Layer Architecture</h2>
+    <p class="lead">Even if a hacker gets process access inside the application, they cannot change the protected filesystem when host-level isolation is enforced correctly.</p>
+    <div class="grid split-media">
+      <article class="card">
+        <strong>Hacker action → Expected result</strong>
+        <table class="result-table">
+          <thead>
+            <tr><th>Hacker action</th><th>Result</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Website code modify</td><td>Blocked</td></tr>
+            <tr><td>PHP backdoor upload to code directory</td><td>Blocked</td></tr>
+            <tr><td>System binary modify</td><td>Blocked</td></tr>
+            <tr><td>Nginx configuration modify</td><td>Blocked</td></tr>
+            <tr><td>Unauthorized SSH key add</td><td>Blocked</td></tr>
+            <tr><td>Cron job modify</td><td>Blocked</td></tr>
+            <tr><td>Malware persistence in protected files</td><td>Blocked</td></tr>
+            <tr><td>Protected system files delete</td><td>Blocked</td></tr>
+          </tbody>
+        </table>
+        <p class="mini" style="margin-top:.55rem">Web / Application → Read-Only View. Only Authorized SSH + OTP can open the Admin Write Layer, then Commit &amp; Push into Signed Trusted State.</p>
+      </article>
+      <figure class="flow-figure">
+        <svg class="flow-svg" viewBox="0 0 520 620" role="img" aria-label="CloFix StateGuard Layer Architecture">
+          <defs>
+            <marker id="sg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" fill="#64748b"/>
+            </marker>
+            <marker id="sg-arrow-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" fill="#22c55e"/>
+            </marker>
+          </defs>
+          <!-- Web / Application -->
+          <rect x="28" y="12" width="200" height="56" rx="10" fill="#3f1216" stroke="#ef4444" stroke-width="2"/>
+          <text x="128" y="36" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Web / Application</text>
+          <text x="128" y="54" text-anchor="middle" fill="#f87171" font-size="12" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Read-Only Access</text>
+          <!-- Authorized SSH -->
+          <rect x="292" y="12" width="200" height="56" rx="10" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="392" y="36" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Authorized SSH</text>
+          <text x="392" y="54" text-anchor="middle" fill="#4ade80" font-size="12" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Write Access</text>
+          <line x1="128" y1="68" x2="128" y2="96" stroke="#64748b" stroke-width="2" marker-end="url(#sg-arrow)"/>
+          <line x1="392" y1="68" x2="392" y2="96" stroke="#22c55e" stroke-width="2" marker-end="url(#sg-arrow-g)"/>
+          <!-- Read-Only View -->
+          <rect x="28" y="98" width="200" height="56" rx="10" fill="#1a2330" stroke="#64748b" stroke-width="2"/>
+          <text x="128" y="122" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Read-Only View</text>
+          <text x="128" y="140" text-anchor="middle" fill="#94a3b8" font-size="12" font-family="Segoe UI,system-ui,sans-serif">Protected System</text>
+          <!-- Admin Write Layer -->
+          <rect x="292" y="98" width="200" height="56" rx="10" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="392" y="122" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Admin Write Layer</text>
+          <text x="392" y="140" text-anchor="middle" fill="#86efac" font-size="12" font-family="Segoe UI,system-ui,sans-serif">Staged Changes</text>
+          <line x1="392" y1="154" x2="392" y2="182" stroke="#22c55e" stroke-width="2" marker-end="url(#sg-arrow-g)"/>
+          <!-- Commit & Push -->
+          <rect x="292" y="184" width="200" height="44" rx="10" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="392" y="212" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Commit &amp; Push</text>
+          <!-- Join lines into Signed Trusted State -->
+          <line x1="128" y1="154" x2="128" y2="250" stroke="#64748b" stroke-width="2"/>
+          <line x1="392" y1="228" x2="392" y2="250" stroke="#22c55e" stroke-width="2"/>
+          <line x1="128" y1="250" x2="392" y2="250" stroke="#64748b" stroke-width="2"/>
+          <line x1="260" y1="250" x2="260" y2="272" stroke="#64748b" stroke-width="2" marker-end="url(#sg-arrow)"/>
+          <!-- Signed Trusted State -->
+          <rect x="70" y="274" width="380" height="58" rx="10" fill="#101820" stroke="#22c55e" stroke-width="2.5"/>
+          <text x="260" y="300" text-anchor="middle" fill="#f4f6f8" font-size="16" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Signed Trusted State</text>
+          <text x="260" y="320" text-anchor="middle" fill="#86efac" font-size="12" font-family="Segoe UI,system-ui,sans-serif">Immutable Application &amp; Configuration</text>
+          <line x1="260" y1="332" x2="260" y2="360" stroke="#64748b" stroke-width="2" marker-end="url(#sg-arrow)"/>
+          <!-- Base OS -->
+          <rect x="70" y="362" width="380" height="48" rx="10" fill="#2a1840" stroke="#a78bfa" stroke-width="2"/>
+          <text x="260" y="392" text-anchor="middle" fill="#f4f6f8" font-size="16" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">CloFix FileVPS Base OS</text>
+          <line x1="260" y1="410" x2="260" y2="438" stroke="#64748b" stroke-width="2" marker-end="url(#sg-arrow)"/>
+          <!-- Kernel -->
+          <rect x="70" y="440" width="380" height="48" rx="10" fill="#0b0f14" stroke="#475569" stroke-width="2"/>
+          <text x="260" y="470" text-anchor="middle" fill="#f4f6f8" font-size="16" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Shared Linux Kernel</text>
+          <line x1="260" y1="488" x2="260" y2="516" stroke="#64748b" stroke-width="2" marker-end="url(#sg-arrow)"/>
+          <!-- Host engine -->
+          <rect x="70" y="518" width="380" height="58" rx="10" fill="#122033" stroke="#38bdf8" stroke-width="2.5"/>
+          <text x="260" y="544" text-anchor="middle" fill="#f4f6f8" font-size="16" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Host-Level StateGuard Engine</text>
+          <text x="260" y="564" text-anchor="middle" fill="#7dd3fc" font-size="12" font-family="Segoe UI,system-ui,sans-serif">Enforces isolation &amp; immutability</text>
+        </svg>
+        <figcaption>StateGuard · Host-level isolation · Immutable signed state</figcaption>
+      </figure>
+    </div>
+  </section>
+
+   
+  <!-- 12 -->
+  <section class="slide dense" data-title="Secure SSH OTP">
+    <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
+    <p class="eyebrow">Protection Mode · Secure SSH</p>
+    <h2>SSH Key + OTP unlocks Admin Write</h2>
+    <p class="lead">Host gateway: key/password, then dashboard OTP. Only then LayerGuard opens a temporary Admin Write Layer.</p>
+    <div class="grid split-media">
+      <article class="card">
+        <strong>Benefits if you use Secure SSH OTP</strong>
+        <ul>
+          <li>Stolen SSH keys fail closed without dashboard OTP</li>
+          <li>Challenge ID shown in SSH; Generate + Copy OTP on VPS → Secure SSH</li>
+          <li>Single-use OTP · 2 min TTL · session ID after authorize</li>
+          <li>Wrong OTP → Unauthorized; timeout → Expired in Administrative sessions</li>
+          <li>No guest:22 DNAT bypass while Secure SSH is on</li>
+          <li>Logout or expiry revokes the Admin Write Layer</li>
+          <li>Access history retained 30 days (20 per page)</li>
+        </ul>
+      </article>
+      <figure class="flow-figure">
+        <svg class="flow-svg" viewBox="0 0 560 430" role="img" aria-label="CloFix FileVPS Secure SSH OTP flow">
+          <rect x="180" y="12" width="200" height="36" rx="8" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="280" y="36" text-anchor="middle" fill="#f4f6f8" font-size="15" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">CloFix FileVPS</text>
+          <line x1="280" y1="48" x2="280" y2="70" stroke="#4b5563" stroke-width="2"/>
+          <path d="M280 70 L340 112 L280 154 L220 112 Z" fill="#141a21" stroke="#9aa5b1" stroke-width="2"/>
+          <text x="280" y="108" text-anchor="middle" fill="#f4f6f8" font-size="12" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Protection Mode</text>
+          <text x="280" y="124" text-anchor="middle" fill="#f4f6f8" font-size="12" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Enabled?</text>
+          <line x1="220" y1="112" x2="110" y2="112" stroke="#4b5563" stroke-width="2"/>
+          <line x1="110" y1="112" x2="110" y2="178" stroke="#4b5563" stroke-width="2"/>
+          <text x="155" y="104" fill="#9aa5b1" font-size="11" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">OFF</text>
+          <rect x="28" y="178" width="164" height="56" rx="8" fill="#151a22" stroke="#64748b" stroke-width="2"/>
+          <text x="110" y="202" text-anchor="middle" fill="#f4f6f8" font-size="13" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Standard VPS</text>
+          <text x="110" y="220" text-anchor="middle" fill="#9aa5b1" font-size="11" font-family="Segoe UI,system-ui,sans-serif">Normal permissions</text>
+          <line x1="340" y1="112" x2="450" y2="112" stroke="#22c55e" stroke-width="2"/>
+          <line x1="450" y1="112" x2="450" y2="178" stroke="#22c55e" stroke-width="2"/>
+          <text x="395" y="104" fill="#22c55e" font-size="11" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">ON</text>
+          <rect x="368" y="178" width="164" height="56" rx="8" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="450" y="202" text-anchor="middle" fill="#f4f6f8" font-size="13" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Protected VPS</text>
+          <text x="450" y="220" text-anchor="middle" fill="#9aa5b1" font-size="11" font-family="Segoe UI,system-ui,sans-serif">Read-only by default</text>
+          <line x1="450" y1="234" x2="450" y2="256" stroke="#22c55e" stroke-width="2"/>
+          <line x1="180" y1="256" x2="450" y2="256" stroke="#4b5563" stroke-width="2"/>
+          <line x1="180" y1="256" x2="180" y2="274" stroke="#4b5563" stroke-width="2"/>
+          <line x1="450" y1="256" x2="450" y2="274" stroke="#22c55e" stroke-width="2"/>
+          <rect x="70" y="274" width="220" height="56" rx="8" fill="#151a22" stroke="#64748b" stroke-width="2"/>
+          <text x="180" y="298" text-anchor="middle" fill="#f4f6f8" font-size="13" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Application Access</text>
+          <text x="180" y="316" text-anchor="middle" fill="#9aa5b1" font-size="11" font-family="Segoe UI,system-ui,sans-serif">Read-Only Layer</text>
+          <rect x="340" y="274" width="220" height="56" rx="8" fill="#152018" stroke="#22c55e" stroke-width="2"/>
+          <text x="450" y="298" text-anchor="middle" fill="#f4f6f8" font-size="13" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">SSH Key + OTP</text>
+          <text x="450" y="316" text-anchor="middle" fill="#9aa5b1" font-size="11" font-family="Segoe UI,system-ui,sans-serif">Verified Administrator</text>
+          <line x1="450" y1="330" x2="450" y2="348" stroke="#22c55e" stroke-width="2"/>
+          <rect x="340" y="348" width="220" height="36" rx="8" fill="#1a2a1e" stroke="#22c55e" stroke-width="2"/>
+          <text x="450" y="372" text-anchor="middle" fill="#86efac" font-size="13" font-weight="700" font-family="Segoe UI,system-ui,sans-serif">Admin Write Layer</text>
+          <line x1="450" y1="384" x2="450" y2="396" stroke="#4b5563" stroke-width="2"/>
+          <text x="450" y="414" text-anchor="middle" fill="#9aa5b1" font-size="11" font-family="Segoe UI,system-ui,sans-serif">SSH Logout | Expiry → Write Revoked</text>
+        </svg>
+        <figcaption>Fail-closed · Challenge ID → dashboard OTP → Admin Write Layer</figcaption>
+      </figure>
+    </div>
+  </section>
+
+   
+  <!-- 13 -->
   <section class="slide dense" data-title="Security">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
     <p class="eyebrow">Security list</p>
@@ -439,6 +663,7 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
         <strong>Per VPS controls</strong>
         <ul>
           <li>Protection Mode</li>
+          <li>Secure SSH Access (Key/Password + dashboard OTP)</li>
           <li>Security Modes (5 templates)</li>
           <li>SSH Login Block / Key-Only</li>
           <li>Delete Protection</li>
@@ -469,17 +694,19 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
   </section>
 
    
-  <!-- 12 -->
+  <!-- 14 -->
   <section class="slide dense" data-title="Security benefits">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
     <p class="eyebrow">Security benefits</p>
     <h2>Benefits of CloFix security</h2>
-    <p class="lead">Use Protection Mode, Security Modes, WAF, and Security Center together. Safer production without extra security products.</p>
+    <p class="lead">Use Protection Mode, Secure SSH OTP, Security Modes, WAF, and Security Center together. Safer production without extra security products.</p>
     <div class="grid cols-2">
       <article class="card">
         <strong>What you get</strong>
         <ul>
           <li>Protection Mode on by default</li>
+          <li>SSH key/password + Secure SSH dashboard OTP for admin write layer</li>
+          <li>Administrative sessions: active, Unauthorized (wrong OTP), Expired</li>
           <li>Security Modes: Standard, Hardened, Lockdown, Maintenance, Web Block</li>
           <li>OWASP CRS WAF bindings</li>
           <li>Firewall CIDR and guest isolation</li>
@@ -490,10 +717,11 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
         <strong>Benefits if you use CloFix security</strong>
         <ul>
           <li>Harder for attackers to change system files</li>
+          <li>Stolen SSH keys fail closed without dashboard OTP</li>
+          <li>Wrong OTP marked Unauthorized; access history retained 30 days</li>
           <li>HTTP attacks filtered at the edge with WAF</li>
           <li>Clear templates instead of guesswork</li>
           <li>One score leadership can understand</li>
-          <li>Less need for separate security tools</li>
           <li>Faster incident response with Quarantine</li>
         </ul>
       </article>
@@ -501,95 +729,97 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
   </section>
 
    
-  <!-- 13 -->
+  <!-- 15 -->
   <section class="slide services" data-title="Services Compute">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
-    <p class="eyebrow">Slide 13 · Client catalog</p>
+    <p class="eyebrow">Slide 15 · Full client catalog</p>
     <h2>Compute and Storage <span class="svc-total">12 services</span></h2>
-    <p class="lead">From the CloFix Cloud client feature guide.</p>
+    <p class="lead">Every console compute and storage feature, with key capabilities.</p>
     <div class="svc-group">
       <h3>Compute <span class="svc-count">7</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg><span>Dashboard</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg><span>FileVPS</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg><span>CloFix Library</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span>Jobs &amp; Functions</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h2v2H4zm3 0h2v2H7zm3 0h2v2h-2zm3 0h2v2h-2zM7 11h2v2H7zm3 0h2v2h-2zm3 0h2v2h-2zM10 8h2v2h-2z"/><path d="M3 17h13.5a4.5 4.5 0 0 0 .4-9 5.5 5.5 0 0 0-10.3-1.6A3.5 3.5 0 0 0 3 12.5z"/></svg><span>Docker</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg><span>CKS</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg><span>Redis Cluster</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/></svg><div><span>Dashboard</span><em>Fleet overview · search · recently visited</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg><div><span>FileVPS</span><em>Create · Terminal · Protection Mode · ports · metrics</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg><div><span>CloFix Library</span><em>Quick Apps · VPS software · Jenkins · web ZIPs</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><div><span>Jobs &amp; Functions</span><em>Scripts · schedules · secrets inject · logs</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h2v2H4zm3 0h2v2H7zm3 0h2v2h-2zm3 0h2v2h-2zM7 11h2v2H7zm3 0h2v2h-2zm3 0h2v2h-2zM10 8h2v2h-2z"/><path d="M3 17h13.5a4.5 4.5 0 0 0 .4-9 5.5 5.5 0 0 0-10.3-1.6A3.5 3.5 0 0 0 3 12.5z"/></svg><div><span>Docker</span><em>Containers · Compose · Git · Quick Apps · scans</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 8h8M8 12h8M8 16h4"/></svg><div><span>CKS</span><em>Clusters · namespaces · pods · Helm · secrets sync</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg><div><span>Redis Cluster</span><em>Multi-VPS · master-master / master-slave · VPC</em></div></div>
       </div>
     </div>
 
     <div class="svc-group">
       <h3>Storage <span class="svc-count">5</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><span>Volumes</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span>EFS</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span>Object Storage (S3)</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5"/></svg><span>Backups</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg><span>Managed Databases</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg><div><span>Volumes</span><em>Attach / detach · resize · one VPS disk</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><div><span>EFS</span><em>Shared NFS · multi-VPS web roots</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><div><span>Object Storage (S3)</span><em>Buckets · keys · SeaweedFS gateway</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5"/></svg><div><span>Backups</span><em>Guest snapshots · restore · retention</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg><div><span>Managed Databases</span><em>MySQL · Postgres · Mongo · Explorer · Connect</em></div></div>
       </div>
     </div>
-
   </section>
 
-  <!-- 14 -->
+  <!-- 16 -->
   <section class="slide services" data-title="Services Network">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
-    <p class="eyebrow">Slide 14 · Client catalog</p>
-    <h2>Networking and Security <span class="svc-total">9 services</span></h2>
-    <p class="lead">From the CloFix Cloud client feature guide.</p>
+    <p class="eyebrow">Slide 16 · Full client catalog</p>
+    <h2>Networking and Security <span class="svc-total">12 services</span></h2>
+    <p class="lead">Every networking and security feature, including Protection Mode and Secure SSH OTP.</p>
     <div class="svc-group">
-      <h3>Networking <span class="svc-count">5</span></h3>
+      <h3>Networking <span class="svc-count">6</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v7M4 20v-9h16v9M12 11v9"/><circle cx="12" cy="4" r="2"/></svg><span>Load Balancers</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="7" height="8" rx="1"/><rect x="14" y="8" width="7" height="8" rx="1"/><path d="M10 12h4M7 8V6h10v2"/></svg><span>VPC</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><span>DNS Service</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span>Health Checks</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4H4zM4 14h7v4H4zM13 14h7v4h-7z"/></svg><span>Firewall</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v7M4 20v-9h16v9M12 11v9"/><circle cx="12" cy="4" r="2"/></svg><div><span>Load Balancers</span><em>NLB / ALB · targets · floating IPs</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="7" height="8" rx="1"/><rect x="14" y="8" width="7" height="8" rx="1"/><path d="M10 12h4M7 8V6h10v2"/></svg><div><span>VPC</span><em>Private CIDR · DB path · peer isolation</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><div><span>DNS Service</span><em>Zones · records · ACME certificates</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><div><span>Health Checks</span><em>HTTP / TCP monitors · alerts · channels</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v4H4zM4 14h7v4H4zM13 14h7v4h-7z"/></svg><div><span>Firewall</span><em>Host + VPS · CIDR · security groups</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v7M4 20v-9h16v9M12 11v9"/><circle cx="12" cy="4" r="2"/></svg><div><span>Floating IPs</span><em>Public IPv4 pool · NLB attach</em></div></div>
       </div>
     </div>
 
     <div class="svc-group">
-      <h3>Security <span class="svc-count">4</span></h3>
+      <h3>Security <span class="svc-count">6</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zm0 5h10v4H4zm0 5h16v4H4z"/><path d="M16 10h4v4h-4z"/></svg><span>WAF</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Security Center</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Secrets Manager</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Audit Trail</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zm0 5h10v4H4zm0 5h16v4H4z"/><path d="M16 10h4v4h-4z"/></svg><div><span>WAF</span><em>OWASP CRS · engines · VPS / Docker bindings</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><div><span>Security Center</span><em>Score · findings · modes · AutoPilot · FIM</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><div><span>Advanced Protection</span><em>Catalog unlock · quarantine · approvals</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2"/></svg><div><span>Secure SSH OTP</span><em>Challenge ID · dashboard OTP · write layer · history</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><div><span>Secrets Manager</span><em>Vault · inject · CKS sync · DB Connect</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg><div><span>Audit Trail</span><em>Who did what · 90-day client retention</em></div></div>
       </div>
     </div>
-
   </section>
 
-  <!-- 15 -->
+  <!-- 17 -->
   <section class="slide services" data-title="Services Platform">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
-    <p class="eyebrow">Slide 15 · Client catalog</p>
-    <h2>Account and Platform <span class="svc-total">5 services</span></h2>
-    <p class="lead">From the CloFix Cloud client feature guide.</p>
+    <p class="eyebrow">Slide 17 · Full client catalog</p>
+    <h2>Account and Platform <span class="svc-total">6 services</span></h2>
+    <p class="lead">Identity, ops visibility, billing, and console defaults.</p>
     <div class="svc-group">
       <h3>Account <span class="svc-count">2</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.4-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 6.5a3 3 0 0 1 0 5.8M17 15c2 .5 3.1 1.8 3.5 4"/></svg><span>IAM</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.4-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 6.5a3 3 0 0 1 0 5.8M17 15c2 .5 3.1 1.8 3.5 4"/></svg><span>My Profile</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.4-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 6.5a3 3 0 0 1 0 5.8M17 15c2 .5 3.1 1.8 3.5 4"/></svg><div><span>IAM</span><em>Users · groups · policies · access keys</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.4-4.5 5.5-4.5s4.9 1.5 5.5 4.5M16 6.5a3 3 0 0 1 0 5.8M17 15c2 .5 3.1 1.8 3.5 4"/></svg><div><span>My Profile</span><em>Password · MFA · login IP allow / deny</em></div></div>
       </div>
     </div>
 
     <div class="svc-group">
-      <h3>Platform <span class="svc-count">3</span></h3>
+      <h3>Platform <span class="svc-count">4</span></h3>
       <div class="svc-grid">
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="1"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Log Service</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg><span>Billing &amp; Payments</span></div>
-      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.6-1.4-2.4 1.4-1.1a1.7 1.7 0 0 0 .3-1.8 7 7 0 0 1 0-2 1.7 1.7 0 0 0-.3-1.8l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.6 1.4 2.4-1.4 1.1a1.7 1.7 0 0 0-.3 1.8 7 7 0 0 1 0 2z"/></svg><span>Settings</span></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="16" rx="1"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><div><span>Log Service</span><em>Live tail · analysis · keyword alerts</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg><div><span>Billing &amp; Payments</span><em>Live usage · invoices · wallet · subscriptions</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.8 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.8-1l-1.7.6-1.4-2.4 1.4-1.1a1.7 1.7 0 0 0 .3-1.8 7 7 0 0 1 0-2 1.7 1.7 0 0 0-.3-1.8l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.8-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.8 1l1.7-.6 1.4 2.4-1.4 1.1a1.7 1.7 0 0 0-.3 1.8 7 7 0 0 1 0 2z"/></svg><div><span>Settings</span><em>Create defaults · Protection Mode on by default</em></div></div>
+      <div class="svc"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg><div><span>Workers</span><em>Host capacity · enroll · placement (provider view)</em></div></div>
       </div>
     </div>
 
-    <p class="mini">Total client catalog: <strong>26 services</strong> (client-features.md sections 2 to 27). Provider tools (Workers, License, NLB pool) are separate.</p>
+    <p class="mini">Full catalog: <strong>30 console areas</strong> across slides 15–17 (client features + Secure SSH OTP, Advanced Protection, Floating IPs, Workers). License / pricing catalogs stay provider-side.</p>
   </section>
 
    
-  <!-- 16 -->
+  <!-- 18 -->
   <section class="slide" data-title="Why CloFix">
     <img class="logo sm" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
     <p class="eyebrow">Why CloFix</p>
@@ -597,18 +827,18 @@ h2 + .grid,h2 + .list,h2 + .stat-row,.lead + .grid,.lead + .stat-row{margin-top:
     <ol class="list">
       <li><span>1</span>New FileVPS tech: faster, denser, lower unit cost</li>
       <li><span>2</span>CloFix Linux + Ubuntu options clients already know</li>
-      <li><span>3</span>Protection Mode on by default for safer production</li>
+      <li><span>3</span>StateGuard + Protection Mode + Secure SSH Challenge ID / dashboard OTP</li>
       <li><span>4</span>WAF, IAM, audit, and billing in one console</li>
     </ol>
   </section>
 
    
-  <!-- 17 -->
+  <!-- 19 -->
   <section class="slide hero" data-title="Next step">
     <img class="logo" src="../admin/web/admin-ui/clofix-logo.png" alt="CloFix">
     <p class="eyebrow">Next step</p>
     <h1>Ready for a client pilot</h1>
-    <p class="lead">We can demo FileVPS vs typical VM timing, show low idle cost, walk Protection Mode and WAF, and set a clear pilot with owners and billing.</p>
+    <p class="lead">We can demo FileVPS vs typical VM timing, show low idle cost, walk StateGuard / Protection Mode with Secure SSH OTP and WAF, and set a clear pilot with owners and billing.</p>
     <p class="cta">Thank you · Questions welcome</p>
     <p class="footer-note">CloFix Cloud · Client briefing</p>
   </section>

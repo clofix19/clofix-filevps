@@ -8,6 +8,8 @@
       <a href="#detail-terminal" data-settings-link aria-controls="detail-terminal"><strong>Terminal</strong><span>In-browser shell (PEM or PAM)</span></a>
       <a href="#detail-resources" data-settings-link aria-controls="detail-resources"><strong>Resources</strong><span>RAM, CPU, disk and swap</span></a>
       <a href="#detail-access" data-settings-link aria-controls="detail-access"><strong>Access</strong><span>SSH login and root password</span></a>
+      <a href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure"><strong>Secure SSH</strong><span>OTP challenges and admin sessions</span></a>
+      <a href="#detail-stateguard" data-settings-link aria-controls="detail-stateguard"><strong>StateGuard</strong><span>Trusted state · capture · diff</span></a>
       <a href="#detail-services" data-settings-link aria-controls="detail-services"><strong>Services</strong><span>Installed application processes</span></a>
       <a href="#detail-backups" data-settings-link aria-controls="detail-backups"><strong>Backups</strong><span>Snapshots of this VPS</span></a>
       <a href="#detail-security" data-settings-link aria-controls="detail-security"><strong>Security</strong><span>Protection and SSH</span></a>
@@ -163,39 +165,88 @@
             <button class="danger" id="vps-term-exit" type="button" hidden title="Close the shell session">Exit</button>
           </div>
         </div>
-        <div id="vps-term-login" class="vps-term-login">
-          <div class="vps-term-method" role="group" aria-label="Login method">
-            <button type="button" class="vps-term-method-btn is-active" id="vps-term-method-pem" data-method="pem" aria-pressed="true">PEM key</button>
-            <button type="button" class="vps-term-method-btn" id="vps-term-method-password" data-method="password" aria-pressed="false">PAM password</button>
-            <input type="hidden" id="vps-term-method" value="pem">
-          </div>
-          <p class="muted vps-term-hint" id="vps-term-hint">Use the private PEM downloaded when this VPS was created.</p>
-          <div class="vps-term-card" id="vps-term-pem-wrap">
-            <div class="form-field">
-              <label for="vps-term-pem-file">Private key file</label>
-              <input id="vps-term-pem-file" type="file" accept=".pem,.key,.txt,text/plain" autocomplete="off">
+        <div class="vps-term-workspace">
+          <div class="vps-term-main">
+            <div id="vps-term-login" class="vps-term-login">
+              <div class="vps-term-method" role="group" aria-label="Login method">
+                <button type="button" class="vps-term-method-btn is-active" id="vps-term-method-pem" data-method="pem" aria-pressed="true">PEM key</button>
+                <button type="button" class="vps-term-method-btn" id="vps-term-method-password" data-method="password" aria-pressed="false">PAM password</button>
+                <input type="hidden" id="vps-term-method" value="pem">
+              </div>
+              <p class="muted vps-term-hint" id="vps-term-hint">Use the private PEM downloaded when this VPS was created.</p>
+              <div class="vps-term-card" id="vps-term-pem-wrap">
+                <div class="form-field">
+                  <label for="vps-term-pem-file">Private key file</label>
+                  <input id="vps-term-pem-file" type="file" accept=".pem,.key,.txt,text/plain" autocomplete="off">
+                </div>
+                <div class="form-field">
+                  <label for="vps-term-pem">Paste private PEM</label>
+                  <textarea id="vps-term-pem" rows="6" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
+                </div>
+                <p class="muted">Encrypted PEMs are not supported here. CloFix never stores the private key.</p>
+              </div>
+              <div class="vps-term-card" id="vps-term-password-wrap" hidden>
+                <div class="form-field">
+                  <label for="vps-term-password">Root password</label>
+                  <div class="password-field">
+                    <input id="vps-term-password" type="password" name="vps-term-root-password" autocomplete="off" minlength="8" maxlength="128" placeholder="Root PAM password">
+                    <button type="button" class="password-toggle" data-password-toggle="vps-term-password" aria-label="Show password" title="Show password">👁</button>
+                  </div>
+                </div>
+                <p class="muted">PAM password auth must be enabled on this VPS (Access → Root password).</p>
+              </div>
+              <div class="vps-term-actions">
+                <button class="primary" id="vps-term-connect" type="button">Connect</button>
+                <span class="message" id="vps-term-message" role="status"></span>
+              </div>
             </div>
-            <div class="form-field">
-              <label for="vps-term-pem">Paste private PEM</label>
-              <textarea id="vps-term-pem" rows="6" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
+            <div id="vps-term-screen" class="vps-term-screen" hidden>
+              <div id="vps-term-xterm" class="vps-term-xterm" role="application" aria-label="VPS terminal"></div>
             </div>
-            <p class="muted">Encrypted PEMs are not supported here. CloFix never stores the private key.</p>
           </div>
-          <div class="vps-term-card" id="vps-term-password-wrap" hidden>
-            <div class="form-field">
-              <label for="vps-term-password">Root password</label>
-              <input id="vps-term-password" type="password" name="vps-term-root-password" autocomplete="off" minlength="8" maxlength="128" placeholder="Root PAM password">
+          <aside class="vps-files" id="vps-files" aria-label="VPS filesystem" hidden>
+            <div class="vps-files-head">
+              <strong>Files</strong>
+              <span class="muted" id="vps-files-path" title="/">/</span>
             </div>
-            <p class="muted">PAM password auth must be enabled on this VPS (Access → Root password).</p>
-          </div>
-          <div class="vps-term-actions">
-            <button class="primary" id="vps-term-connect" type="button">Connect</button>
-            <span class="message" id="vps-term-message" role="status"></span>
-          </div>
+            <div class="vps-files-toolbar" role="toolbar" aria-label="File actions">
+              <button class="vps-fe-btn" type="button" id="vps-files-up" title="Up">↑</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-refresh" title="Refresh">↻</button>
+              <span class="vps-fe-sep" aria-hidden="true"></span>
+              <button class="vps-fe-btn" type="button" id="vps-files-mkdir" title="New folder">+Dir</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-mkfile" title="New file">+File</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-upload" title="Upload files">↑ Up</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-upload-folder" title="Upload folder">↑ Dir</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-zip" title="Zip current or selected folder">Zip</button>
+              <input id="vps-files-input" type="file" multiple hidden>
+              <input id="vps-files-folder-input" type="file" webkitdirectory directory multiple hidden>
+            </div>
+            <div class="vps-files-selbar" role="toolbar" aria-label="Selection actions">
+              <button class="vps-fe-btn" type="button" id="vps-files-open" disabled title="Open folder">Open</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-dl" disabled title="Download file">Get</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-edit" disabled title="Edit text file">Edit</button>
+              <button class="vps-fe-btn" type="button" id="vps-files-move" disabled title="Move / rename">Mv</button>
+              <button class="vps-fe-btn danger" type="button" id="vps-files-del" disabled title="Delete">Del</button>
+            </div>
+            <div class="vps-files-drop" id="vps-files-drop">
+              <div class="vps-fe-list" id="vps-files-list" role="listbox" aria-label="Directory listing"></div>
+              <div class="vps-fe-drop-hint" id="vps-files-drop-hint" hidden>Drop files or folders to upload here</div>
+            </div>
+            <div class="message" id="vps-files-message" role="status"></div>
+          </aside>
         </div>
-        <div id="vps-term-screen" class="vps-term-screen" hidden>
-          <div id="vps-term-xterm" class="vps-term-xterm" role="application" aria-label="VPS terminal"></div>
-        </div>
+        <dialog class="terminal-dialog" id="vps-files-editor-dialog">
+          <div class="section-head">
+            <div><p class="eyebrow">VPS Files</p><h2 id="vps-files-editor-title">Edit file</h2></div>
+            <button class="secondary" id="vps-files-editor-close" type="button">Close</button>
+          </div>
+          <p class="muted">Text files up to 2 MB. Binary files: download instead.</p>
+          <textarea id="vps-files-editor-content" rows="20" style="width:100%;font:12px/1.5 ui-monospace,monospace"></textarea>
+          <div class="inline-fields" style="margin-top:12px">
+            <button class="primary" id="vps-files-editor-save" type="button">Save file</button>
+            <span class="message" id="vps-files-editor-message"></span>
+          </div>
+        </dialog>
       </div>
       <div class="panel settings-section" id="detail-resources" data-settings-panel aria-labelledby="detail-heading-resources" hidden>
         <h2 id="detail-heading-resources" tabindex="-1">Resources</h2>
@@ -207,14 +258,152 @@
         <h2 id="detail-heading-access" tabindex="-1">Access</h2>
         <div class="section-head"><div><p class="eyebrow">VPS Login Console</p><h2>SSH login</h2><p>Connect from your Mac Terminal while the VPS is running. Browser Terminal is under the Terminal menu.</p></div><button class="primary" id="terminal-open-details" type="button">Open browser Terminal</button></div>
         <p class="muted" id="terminal-inline-label">Host SSH (password)</p>
-        <code class="terminal-command" id="terminal-inline-command">ssh -p PORT root@localhost</code>
+        <div class="copyable-row">
+          <code class="terminal-command" id="terminal-inline-command">ssh -p PORT root@localhost</code>
+          <button class="secondary small-btn" type="button" id="terminal-inline-copy" data-copy-from="terminal-inline-command">Copy</button>
+        </div>
         <p class="muted" id="terminal-inline-pem-label" hidden>Host SSH (PEM)</p>
-        <code class="terminal-command" id="terminal-inline-pem-command" hidden></code>
+        <div class="copyable-row" id="terminal-inline-pem-row" hidden>
+          <code class="terminal-command" id="terminal-inline-pem-command"></code>
+          <button class="secondary small-btn" type="button" id="terminal-inline-pem-copy" data-copy-from="terminal-inline-pem-command">Copy</button>
+        </div>
         <p class="muted" id="terminal-inline-help">For PAM password login, Mac Terminal must disable your default SSH keys or it will fail publickey first. Use the password command above, then enter the root password from Access.</p>
-        <div class="inline-fields" style="margin-top:8px"><button class="secondary" id="terminal-inline-copy" type="button">Copy password SSH command</button></div>
         <div class="message" id="terminal-inline-message"></div>
         <div class="security-setting"><div class="section-head"><div><h3>VPS name</h3><p>Shown in the instances list. Also used as the guest hostname after the next restart.</p></div></div><form class="inline-fields" id="hostname-form"><label>Name<input class="field" id="detail-hostname" maxlength="63" pattern="[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" placeholder="web-prod" required></label><button class="secondary" id="hostname-save" type="submit">Save name</button></form><div class="message" id="hostname-message"></div></div>
-        <div class="security-setting"><div class="section-head"><div><h3>Root password</h3><p id="password-auth-status">PAM password login is off unless enabled at create or here.</p></div></div><form class="inline-fields" id="password-form"><label>New root password<input class="field" id="detail-root-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><button class="secondary" id="password-save" type="submit">Update password</button></form><div class="message" id="password-message"></div></div>
+        <div class="security-setting"><div class="section-head"><div><h3>Root password</h3><p id="password-auth-status">PAM password login is off unless enabled at create or here.</p></div></div><form class="inline-fields" id="password-form"><label>New root password<div class="password-field"><input class="field" id="detail-root-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><button type="button" class="password-toggle" data-password-toggle="detail-root-password" aria-label="Show password" title="Show password">👁</button></div></label><button class="secondary" id="password-save" type="submit">Update password</button></form><div class="message" id="password-message"></div></div>
+      </div>
+      <div class="panel settings-section" id="detail-ssh-secure" data-settings-panel aria-labelledby="detail-heading-ssh-secure" hidden>
+        <div class="section-head"><div><p class="eyebrow">CloFix Secure Access</p><h2 id="detail-heading-ssh-secure" tabindex="-1">Secure SSH Access</h2><p>Primary SSH key or password, then a single-use dashboard OTP. Administrative write access is granted only after OTP verification.</p></div><span id="ssh-secure-badge" class="badge">OTP Required</span></div>
+        <p class="muted" id="ssh-secure-status">Loading…</p>
+        <div class="copyable-row">
+          <code class="terminal-command" id="ssh-secure-connection"></code>
+          <button class="secondary small-btn" type="button" id="ssh-secure-connection-copy" data-copy-from="ssh-secure-connection">Copy</button>
+        </div>
+        <div class="inline-fields"><button class="secondary" id="ssh-secure-toggle" type="button">Disable Secure SSH</button><span class="message" id="ssh-secure-toggle-message" role="status"></span></div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Pending SSH authentication</h3><p>Select a live challenge, then Generate SSH OTP (2 minutes, single use). Enter the OTP in your SSH client.</p></div></div>
+          <div class="table-wrap"><table id="ssh-secure-pending"></table></div>
+          <div class="inline-fields" style="margin-top:8px"><button class="primary" id="ssh-secure-otp-btn" type="button" disabled>Generate SSH OTP</button><button class="secondary" id="ssh-secure-otp-copy" type="button" hidden data-copy-from="ssh-secure-otp-value">Copy OTP</button><span class="message" id="ssh-secure-otp-message" role="status" aria-live="polite"></span></div>
+          <p class="muted" id="ssh-secure-otp-countdown" hidden></p>
+          <div class="copyable-row" id="ssh-secure-otp-row" hidden>
+            <code class="terminal-command" id="ssh-secure-otp-value"></code>
+          </div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Administrative sessions</h3><p id="ssh-secure-write-status">Write layer: locked · active, Unauthorized (wrong OTP), Expired · last 24h</p></div></div>
+          <div class="table-wrap"><table id="ssh-secure-sessions"></table></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Failed attempts &amp; history</h3><p id="ssh-secure-failed">0 failed attempts · last 30 days (older logs auto-deleted)</p></div></div>
+          <div class="table-wrap"><table id="ssh-secure-history"></table></div>
+          <div class="inline-fields" id="ssh-secure-history-pager" style="justify-content:space-between;margin-top:14px" hidden>
+            <span class="muted" id="ssh-secure-history-pager-label">Page 1</span>
+            <div class="inline-fields">
+              <button class="secondary" type="button" id="ssh-secure-history-prev">Previous</button>
+              <button class="secondary" type="button" id="ssh-secure-history-next">Next</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="panel settings-section" id="detail-stateguard" data-settings-panel aria-labelledby="detail-heading-stateguard" hidden>
+        <div class="section-head"><div><p class="eyebrow">Trusted state</p><h2 id="detail-heading-stateguard" tabindex="-1">StateGuard</h2><p>Git-like trusted VPS state: capture, stage, commit, push &amp; activate, verify, heal, and rollback — host-enforced.</p></div><span id="stateguard-badge" class="badge">Uninitialized</span></div>
+        <p class="muted" id="stateguard-status">Loading…</p>
+        <div class="inline-fields">
+          <button class="primary" type="button" id="stateguard-init">Initialize</button>
+          <button class="secondary" type="button" id="stateguard-capture">Capture / Diff</button>
+          <button class="secondary" type="button" id="stateguard-commit">Commit</button>
+          <button class="secondary" type="button" id="stateguard-push">Push &amp; sign</button>
+          <button class="secondary" type="button" id="stateguard-activate">Activate</button>
+          <button class="secondary" type="button" id="stateguard-verify">Verify</button>
+          <button class="secondary" type="button" id="stateguard-heal">Heal</button>
+          <button class="secondary" type="button" id="stateguard-refresh">Refresh</button>
+          <span class="message" id="stateguard-message" role="status"></span>
+        </div>
+        <div id="stateguard-progress-wrap" hidden style="margin:10px 0 4px">
+          <div class="usage-head"><span id="stateguard-progress-label">Working…</span><span id="stateguard-progress-pct">0%</span></div>
+          <div class="meter bit-meter" role="progressbar" id="stateguard-progress-meter" aria-label="StateGuard progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="meter-fill" id="stateguard-progress-bar"></div></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Overview</h3><p id="stateguard-overview-note">Compact trust status</p></div></div>
+          <div class="sg-dense" id="stateguard-smart">
+            <div class="sg-dense-status" id="stateguard-hero" data-tone="muted">
+              <span class="sg-hero-badge" id="stateguard-hero-badge">—</span>
+              <strong id="stateguard-hero-title">Loading…</strong>
+              <span class="sg-dense-sep" aria-hidden="true">·</span>
+              <span id="stateguard-hero-sub" class="muted">-</span>
+              <span class="sg-dense-next muted" id="stateguard-hero-next"></span>
+            </div>
+            <div class="sg-dense-metrics">
+              <div class="sg-metric">
+                <span class="sg-metric-k">Drift</span>
+                <strong id="stateguard-chart-diff-total">0</strong>
+                <div class="sg-stack" id="stateguard-chart-diff" role="img" aria-label="Pending changes breakdown"></div>
+                <div class="sg-metric-leg" id="stateguard-chart-diff-legend"></div>
+              </div>
+              <div class="sg-metric">
+                <span class="sg-metric-k">Trust</span>
+                <strong id="stateguard-integrity">—</strong>
+                <span class="muted" id="stateguard-chart-integrity-note">-</span>
+                <span class="muted">Life <span id="stateguard-lifecycle">-</span></span>
+              </div>
+              <div class="sg-metric">
+                <span class="sg-metric-k">Storage</span>
+                <strong id="stateguard-chart-storage-value">0 B</strong>
+                <div class="meter bit-meter sg-dense-meter" role="progressbar" id="stateguard-chart-storage-meter" aria-label="StateGuard storage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="meter-fill" id="stateguard-chart-storage-bar"></div></div>
+                <span class="muted" id="stateguard-chart-storage-cap">Cap: -</span>
+              </div>
+              <div class="sg-metric">
+                <span class="sg-metric-k">Mode</span>
+                <strong id="stateguard-mode">-</strong>
+                <span class="muted" id="stateguard-chart-diff-note">baseline</span>
+              </div>
+            </div>
+            <div class="sg-dense-meta" id="stateguard-facts">
+              <span><em>Commit</em> <strong id="stateguard-commit">-</strong></span>
+              <span><em>Capture</em> <strong id="stateguard-last-capture">-</strong></span>
+              <span><em>Guest</em> <strong id="stateguard-requested-msg">-</strong></span>
+              <span class="sg-dense-repo"><em>Repo</em> <strong id="stateguard-repo">-</strong></span>
+            </div>
+            <div class="sg-dense-policy">
+              <label class="sg-pol">Mode<select id="stateguard-mode-select"><option value="disabled">disabled</option><option value="monitor">monitor</option><option value="auto-heal">auto-heal</option><option value="strict">strict</option></select></label>
+              <label class="sg-pol">Interval (s)<input id="stateguard-interval" type="number" min="300" step="60" value="3600"></label>
+              <label class="sg-pol-check"><input id="stateguard-enabled" type="checkbox"> Enabled</label>
+              <button class="secondary" type="button" id="stateguard-save-settings">Save settings</button>
+            </div>
+          </div>
+          <span id="stateguard-storage" hidden></span>
+          <span id="stateguard-limit" hidden></span>
+          <span id="stateguard-chart-integrity-wrap" hidden data-tone="muted"></span>
+          <span id="stateguard-chart-integrity-arc" hidden></span>
+          <span id="stateguard-chart-integrity-pct" hidden></span>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Changes</h3><p>Working tree vs trusted baseline. Enter a commit message, then use Commit above.</p></div></div>
+          <div class="sg-tools">
+            <input id="stateguard-commit-msg" class="sg-commit-input" type="text" placeholder="Commit message…" autocomplete="off">
+            <div class="table-wrap"><table id="stateguard-diff"></table></div>
+          </div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Commit</h3><p>Select a trusted commit to Push &amp; sign, Activate, or Rollback.</p></div></div>
+          <div class="sg-tools">
+            <span class="sg-sel muted">Selected: <strong id="stateguard-selected-label">none</strong></span>
+            <button class="secondary" type="button" id="stateguard-rollback">Rollback to selected</button>
+            <span class="message" id="stateguard-rollback-status" role="status"></span>
+            <div class="table-wrap"><table id="stateguard-history"></table></div>
+          </div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Audit</h3><p id="stateguard-audit-note">Last 30 days · 15 per page</p></div></div>
+          <div class="sg-tools">
+            <div class="table-wrap"><table id="stateguard-audit"></table></div>
+            <div class="sg-pager" id="stateguard-audit-pager" hidden>
+              <span class="muted" id="stateguard-audit-pager-label">Page 1</span>
+              <button class="secondary" type="button" id="stateguard-audit-prev">Previous</button>
+              <button class="secondary" type="button" id="stateguard-audit-next">Next</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="panel settings-section" id="detail-services" data-settings-panel aria-labelledby="detail-heading-services" hidden>
         <h2 id="detail-heading-services" tabindex="-1">Services</h2>

@@ -35,7 +35,7 @@ func TestPricingAndBillingSeparation(t *testing.T) {
 	if err := json.Unmarshal(catalog.Body.Bytes(), &pricing); err != nil {
 		t.Fatal(err)
 	}
-	if len(pricing.Plans) != 0 || len(pricing.Resources) != 14 || pricing.Gateway["secret"] != nil || pricing.Gateway["charges_processed"] != false {
+	if len(pricing.Plans) != 0 || len(pricing.Resources) != 15 || pricing.Gateway["secret"] != nil || pricing.Gateway["charges_processed"] != false {
 		t.Fatalf("unexpected catalog: %s", catalog.Body.String())
 	}
 	created := do(h, "POST", "/api/pricing/plans", `{"product":"vps","name":"Starter","description":"1 vCPU","currency":"USD","monthly_cents":1000,"hourly_cents":2,"cpu":1,"ram_mb":1024,"disk_mb":20480,"visible":true,"enabled":true}`, tok)

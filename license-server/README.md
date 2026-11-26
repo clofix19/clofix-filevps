@@ -64,6 +64,7 @@ Optional limits (`-1` unlimited, `0` not included, omitted unspecified):
 | `max_database_schedules` | Database backup schedules |
 | `max_volumes` | Persistent volumes |
 | `max_storage_gb` | Controller allocation: VPS disk, volumes, backups (not a guest or S3 hard cap) |
+| `max_stateguard_storage_gb` | StateGuard trusted-state CAS / artifact storage (GiB); `0` excludes feature; unset treated as unlimited until set |
 | `max_s3_connections` | Object-storage connections |
 | `max_backups` | Retained VPS, database and CKS etcd backups |
 | `max_applications` | Jobs & Functions |

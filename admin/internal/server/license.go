@@ -28,6 +28,7 @@ type licensePlan struct {
 	MaxBackups              *int `json:"max_backups,omitempty"`
 	MaxVolumes              *int `json:"max_volumes,omitempty"`
 	MaxStorageGB            *int `json:"max_storage_gb,omitempty"`
+	MaxStateGuardStorageGB  *int `json:"max_stateguard_storage_gb,omitempty"`
 	MaxS3Connections        *int `json:"max_s3_connections,omitempty"`
 	MaxApplications         *int `json:"max_applications,omitempty"`
 	MaxManagedApps          *int `json:"max_managed_apps,omitempty"`

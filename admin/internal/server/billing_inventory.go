@@ -89,6 +89,7 @@ func (s *Server) scanBillingInventory() []billingInventoryItem {
 	items = append(items, s.inventoryApps(catalog, currency, rate, owners, workers)...)
 	items = append(items, s.inventoryEFS(catalog, currency, rate, owners, workers)...)
 	items = append(items, s.inventoryS3(catalog, currency, rate, owners)...)
+	items = append(items, s.inventoryStateGuard(catalog, currency, rate, owners, workers)...)
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].Kind == items[j].Kind {
 			return items[i].Name < items[j].Name
@@ -852,5 +853,38 @@ func (s *Server) inventoryS3(catalog []billingResource, currency string, rate fl
 		lines := []billingInvoiceLine{inventoryLine("object-storage", c.ID, name, "", "", "s3", "Object storage bucket", "GB-month", currency, 1, resourceCharge(catalog, 1, "s3", "ssd"), rate)}
 		out = append(out, finishInventoryItem("s3", "object-storage", c.ID, name, "", "", owner, "ACTIVE", "", currency, true, lines, rate))
 	}
+	return out
+}
+
+func (s *Server) inventoryStateGuard(catalog []billingResource, currency string, rate float64, owners, workers map[string]string) []billingInventoryItem {
+	if s.StateGuard == nil {
+		return nil
+	}
+	by, err := s.stateGuard().Repo.ListStorageByAccount()
+	if err != nil || len(by) == 0 {
+		return nil
+	}
+	// Prefer per-instance lines when settings exist.
+	instances, _ := s.Store.ListInstances()
+	out := make([]billingInventoryItem, 0)
+	for _, inst := range instances {
+		st, err := s.stateGuard().Status(inst.ID)
+		if err != nil || st.Settings.Lifecycle == "UNINITIALIZED" || st.StorageUsed <= 0 {
+			continue
+		}
+		qty := billingGBFromBytes(st.StorageUsed)
+		if qty == 0 {
+			qty = 0.001
+		}
+		worker := workers[inst.WorkerID]
+		owner := owners[inst.ID]
+		if owner == "" {
+			owner = inst.AccountID
+		}
+		name := inst.ID + " StateGuard"
+		lines := []billingInvoiceLine{inventoryLine("stateguard", inst.ID, name, inst.WorkerID, worker, "stateguard_storage", "StateGuard trusted-state storage", "GB-month", currency, qty, resourceCharge(catalog, qty, "stateguard_storage", "s3", "ssd"), rate)}
+		out = append(out, finishInventoryItem("stateguard", "stateguard", inst.ID, name, inst.WorkerID, worker, owner, st.Settings.Lifecycle, "", currency, true, lines, rate))
+	}
+	_ = by
 	return out
 }

@@ -25,6 +25,7 @@ func defaultPlan() Plan {
 		MaxDatabaseSchedules:    intPtr(20),
 		MaxVolumes:              intPtr(25),
 		MaxStorageGB:            intPtr(500),
+		MaxStateGuardStorageGB:  intPtr(50),
 		MaxS3Connections:        intPtr(10),
 		MaxBackups:              intPtr(50),
 		MaxApplications:         intPtr(25),

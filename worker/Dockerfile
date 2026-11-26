@@ -2,11 +2,11 @@
 FROM golang:1.23-bookworm AS build
 ARG CLOFIX_INSTALLATION_ID=
 WORKDIR /src
-COPY worker/go.mod ./
+COPY worker/go.mod worker/go.sum ./
 COPY worker/cmd ./cmd
 COPY worker/internal ./internal
 COPY worker/pkg ./pkg
-RUN CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/clofix/filevps/worker/internal/config.BakedInstallationID=${CLOFIX_INSTALLATION_ID}" -o /out/clofix-worker ./cmd/clofix-worker
+RUN go mod download && CGO_ENABLED=0 go build -ldflags "-s -w -X github.com/clofix/filevps/worker/internal/config.BakedInstallationID=${CLOFIX_INSTALLATION_ID}" -o /out/clofix-worker ./cmd/clofix-worker
 
 FROM chrislusf/seaweedfs:4.51 AS seaweed
 FROM docker:27-cli AS dockercli

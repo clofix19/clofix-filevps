@@ -29,11 +29,22 @@ func HostDatabaseEnd() int { return HostDatabaseBase + HostDatabaseCount - 1 }
 func HostHTTPPort(sshPort int) int  { return sshPort + HostHTTPOffset }
 func HostHTTPSPort(sshPort int) int { return sshPort + HostHTTPSOffset }
 
+// SSHSecureEnabled reports whether the host-controlled SSH OTP gateway is active.
+// Nil defaults to enabled (fail-closed secure access).
+func SSHSecureEnabled(spec InstanceSpec) bool {
+	return spec.SSHSecureAccess == nil || *spec.SSHSecureAccess
+}
+
 // ManagedPublished reports whether a managed guest port (22/80/443) should have host DNAT.
 // Missing flags default to published for backward compatibility.
+// When Secure SSH Access is enabled, guest port 22 is never DNATed — the worker
+// SSH gateway binds the host SSH port and enforces dashboard OTP.
 func ManagedPublished(spec InstanceSpec, guestPort int) bool {
 	switch guestPort {
 	case 22:
+		if SSHSecureEnabled(spec) {
+			return false
+		}
 		return spec.PublishSSH == nil || *spec.PublishSSH
 	case 80:
 		return spec.PublishHTTP == nil || *spec.PublishHTTP

@@ -12,6 +12,8 @@ import (
 	"github.com/clofix/filevps/admin/internal/store"
 )
 
+var sharedDB *sql.DB
+
 func storeFactory() store.Store {
 	url := os.Getenv("CLOFIX_DB_URL")
 	if url == "" {
@@ -24,9 +26,12 @@ func storeFactory() store.Store {
 	if err := db.Ping(); err != nil {
 		log.Fatal("database: ", err)
 	}
+	sharedDB = db
 	st := store.NewPostgres(db)
 	if err := st.EnsureSchema(); err != nil {
 		log.Fatal("database schema: ", err)
 	}
 	return st
 }
+
+func sshSecureDB() *sql.DB { return sharedDB }

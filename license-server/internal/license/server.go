@@ -33,6 +33,7 @@ type Plan struct {
 	MaxBackups              *int `json:"max_backups,omitempty"`
 	MaxVolumes              *int `json:"max_volumes,omitempty"`
 	MaxStorageGB            *int `json:"max_storage_gb,omitempty"`
+	MaxStateGuardStorageGB  *int `json:"max_stateguard_storage_gb,omitempty"`
 	MaxS3Connections        *int `json:"max_s3_connections,omitempty"`
 	MaxApplications         *int `json:"max_applications,omitempty"`
 	MaxManagedApps          *int `json:"max_managed_apps,omitempty"`
@@ -465,7 +466,7 @@ func (s *Service) savePlan(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "valid name, positive resource limits, exactly one installation required")
 		return
 	}
-	for _, limit := range []*int{p.MaxDatabaseProjects, p.MaxDatabases, p.MaxDatabaseUsers, p.MaxDatabaseSchedules, p.MaxHealthChecks, p.MaxBackups, p.MaxVolumes, p.MaxStorageGB, p.MaxS3Connections, p.MaxApplications, p.MaxManagedApps, p.MaxNotificationChannels, p.MaxIAMUsers, p.MaxIAMGroups, p.MaxIAMPolicies, p.MaxAccessKeys, p.MaxDNSZones, p.MaxDNSRecords, p.MaxKubernetesClusters, p.MaxKubernetesNodes, p.MaxKubernetesNodePools, p.MaxDockerContainers, p.MaxDockerApplications, p.MaxDockerCompose, p.MaxDockerWorkers, p.MaxDockerVolumes, p.MaxDockerBackups, p.MaxRedisClusters} {
+	for _, limit := range []*int{p.MaxDatabaseProjects, p.MaxDatabases, p.MaxDatabaseUsers, p.MaxDatabaseSchedules, p.MaxHealthChecks, p.MaxBackups, p.MaxVolumes, p.MaxStorageGB, p.MaxStateGuardStorageGB, p.MaxS3Connections, p.MaxApplications, p.MaxManagedApps, p.MaxNotificationChannels, p.MaxIAMUsers, p.MaxIAMGroups, p.MaxIAMPolicies, p.MaxAccessKeys, p.MaxDNSZones, p.MaxDNSRecords, p.MaxKubernetesClusters, p.MaxKubernetesNodes, p.MaxKubernetesNodePools, p.MaxDockerContainers, p.MaxDockerApplications, p.MaxDockerCompose, p.MaxDockerWorkers, p.MaxDockerVolumes, p.MaxDockerBackups, p.MaxRedisClusters} {
 		if limit != nil && (*limit < -1 || *limit > 1000000) {
 			problem(w, 400, "optional resource limits must be -1 (unlimited), 0 (not included), or up to 1000000; omit for unspecified")
 			return

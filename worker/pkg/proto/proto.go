@@ -41,6 +41,14 @@ const (
 	ActionImportBackup           = "import-backup"
 	ActionSetPassword            = "set-password"
 	ActionUpdatePasswordAuth     = "update-password-auth"
+	ActionUpdateSSHSecure        = "update-ssh-secure"
+	ActionRevokeSSHSession       = "revoke-ssh-session"
+	ActionStateGuardInit          = "stateguard-init"
+	ActionStateGuardCapture       = "stateguard-capture"
+	ActionStateGuardActivate      = "stateguard-activate"
+	ActionStateGuardVerify        = "stateguard-verify"
+	ActionStateGuardHeal          = "stateguard-heal"
+	ActionStateGuardRequestCommit = "stateguard-request-commit"
 	ActionKubernetesJob          = "kubernetes-job"
 )
 
@@ -117,6 +125,8 @@ type InstanceSpec struct {
 	// guests on cfbr0 (needed for Redis/cluster east-west traffic).
 	AllowVPCPeers    *bool           `json:"allow_vpc_peers,omitempty"`
 	SSHLoginBlocked  *bool           `json:"ssh_login_blocked,omitempty"`
+	// SSHSecureAccess enables the host SSH gateway + dashboard OTP. Nil means enabled.
+	SSHSecureAccess  *bool           `json:"ssh_secure_access,omitempty"`
 	DeleteProtection bool            `json:"delete_protection,omitempty"`
 	OWASPProtection  map[string]bool   `json:"owasp_protection,omitempty"`
 	// WAFErrorPages maps HTTP status codes (e.g. "403") to custom HTML shown when Nginx returns that status.
@@ -142,6 +152,16 @@ type VolumeFileRequest struct {
 	Dest      string `json:"dest,omitempty"`
 	Content   []byte `json:"content,omitempty"`
 	Recursive bool   `json:"recursive,omitempty"`
+}
+
+// InstanceFileRequest is the same explorer ops against a VPS merged rootfs (guest /).
+type InstanceFileRequest struct {
+	InstanceID string `json:"instance_id"`
+	Action     string `json:"action"` // list|read|write|mkdir|delete|archive|move
+	Path       string `json:"path"`
+	Dest       string `json:"dest,omitempty"`
+	Content    []byte `json:"content,omitempty"`
+	Recursive  bool   `json:"recursive,omitempty"`
 }
 
 type VolumeFileEntry struct {
@@ -220,8 +240,9 @@ type Operation struct {
 	VolumeID        string             `json:"volume_id,omitempty"`
 	VolumeName      string             `json:"volume_name,omitempty"`
 	VolumeLimitMB   int64              `json:"volume_limit_mb,omitempty"`
-	VolumeFile      *VolumeFileRequest `json:"volume_file,omitempty"`
-	ServiceName     string             `json:"service_name,omitempty"`
+	VolumeFile      *VolumeFileRequest   `json:"volume_file,omitempty"`
+	InstanceFile    *InstanceFileRequest `json:"instance_file,omitempty"`
+	ServiceName     string               `json:"service_name,omitempty"`
 	ServiceAction   string             `json:"service_action,omitempty"`
 	ServiceID       string             `json:"service_id,omitempty"`
 	BackupID        string             `json:"backup_id,omitempty"`
@@ -233,6 +254,9 @@ type Operation struct {
 	Firewall        *FirewallSpec      `json:"firewall,omitempty"`
 	EFS             *EFSShare          `json:"efs,omitempty"`
 	ClusterNode     *ClusterNodeSpec   `json:"cluster_node,omitempty"`
+	SSHSessionID         string `json:"ssh_session_id,omitempty"`
+	StateGuardCommitID   string `json:"stateguard_commit_id,omitempty"`
+	StateGuardRestoreFrom string `json:"stateguard_restore_from,omitempty"` // inventory source commit for rollback/activate
 }
 
 // ClusterNodeSpec configures a FileVPS member of a Cluster Services app (Redis first).
@@ -255,6 +279,29 @@ type OpResult struct {
 	Error          string            `json:"error,omitempty"`
 	VolumeFile     *VolumeFileResult `json:"volume_file,omitempty"`
 	BackupArtifact []byte            `json:"backup_artifact,omitempty"`
+	StateGuard     *StateGuardResult `json:"stateguard,omitempty"`
+}
+
+// StateGuardResult is returned from stateguard host ops.
+type StateGuardResult struct {
+	InstanceID string             `json:"instance_id"`
+	Action     string             `json:"action"`
+	CommitID   string             `json:"commit_id,omitempty"`
+	LocalPath  string             `json:"local_path,omitempty"`
+	FileCount  int                `json:"file_count,omitempty"`
+	DriftCount int                `json:"drift_count,omitempty"`
+	Changes    []StateGuardChange `json:"changes,omitempty"`
+	CapturedAt time.Time          `json:"captured_at,omitempty"`
+	// Message is a guest request-commit note for the dashboard commit box.
+	Message string `json:"message,omitempty"`
+}
+
+// StateGuardChange is one inventoried path delta.
+type StateGuardChange struct {
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	OldHash string `json:"old_hash,omitempty"`
+	NewHash string `json:"new_hash,omitempty"`
 }
 
 type InstanceStatus struct {

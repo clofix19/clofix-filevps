@@ -144,6 +144,10 @@
         ? 'Live root shell - click Exit to close the session.'
         : 'Interactive root shell in the browser (PEM or PAM).';
     }
+    // Files explorer unlocks only after a live shell session.
+    if (typeof window.setVPSFilesAccess === 'function') {
+      window.setVPSFilesAccess(!!connected && !!sessionReady);
+    }
     if (connected) {
       // Fit only after the screen is visible - opening into display:none yields bad cell metrics.
       requestAnimationFrame(() => {
@@ -398,6 +402,7 @@
           if (ctrl.type === 'ready') {
             sessionReady = true;
             setConnected(true);
+            if (typeof window.setVPSFilesAccess === 'function') window.setVPSFilesAccess(true);
             saveResume(id, lastAuth);
             msg('');
             if ($('vps-term-sub')) {

@@ -16,7 +16,7 @@
   'billing-refunds':'↺','billing-reports':'☰',
   'instances-overview':'◎','instances-list':'▦','instances-keys':'◇',
   'detail-overview':'◎','detail-resources':'▦','detail-services':'⚙','detail-ports':'⇄',
-  'detail-security':'◈','detail-access':'⌁','detail-backups':'◫',
+  'detail-security':'◈','detail-access':'⌁','detail-ssh-secure':'◆','detail-backups':'◫',
   'workers-overview':'◎','workers-list':'▦','workers-capacity':'▣','workers-enroll':'＋',
   'volumes-inventory':'▦','volumes-explorer':'⌕',
   'storage-pool':'◎','storage-files':'▤',

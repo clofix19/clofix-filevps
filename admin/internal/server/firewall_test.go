@@ -38,7 +38,8 @@ func TestFirewallAPIValidationIAMAndRestrict(t *testing.T) {
 	if listed.Code != 200 {
 		t.Fatal(listed.Body.String())
 	}
-	if !strings.Contains(listed.Body.String(), `"restrict":false`) || !strings.Contains(listed.Body.String(), `"host_port":22020`) {
+	// Secure SSH Access owns host :SSHPort (no DNAT for guest 22); HTTP remains DNATed at SSH+5000.
+	if !strings.Contains(listed.Body.String(), `"restrict":false`) || !strings.Contains(listed.Body.String(), `"host_port":27020`) {
 		t.Fatal("default allow / maps missing", listed.Body.String())
 	}
 

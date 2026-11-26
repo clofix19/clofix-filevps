@@ -111,6 +111,31 @@ Start / stop
   License console:   open http://localhost:8090/
 
 -------------------------------------------------------------------------------
+State / status commands
+-------------------------------------------------------------------------------
+  IMPORTANT: clofix-worker runs on the WORKER HOST (Mac/compose), never inside the VPS.
+  Inside SSH (root@test) only guest tools exist: clofix / clofix-guard.
+
+  From repo root (host):
+    docker compose ps
+    docker compose exec worker clofix-worker status
+    docker compose exec worker clofix-worker stateguard status vps-d3b74b02c944
+    docker compose exec worker clofix-worker stateguard diff vps-d3b74b02c944
+    docker compose exec worker clofix-worker stateguard capture vps-d3b74b02c944
+    docker compose exec worker clofix-worker stateguard verify vps-d3b74b02c944
+
+  Inside VPS (SSH / Secure SSH) — auto-wired on create/start via Host API:
+    clofix stateguard status
+    clofix stateguard init
+    clofix stateguard diff|capture|verify
+    clofix stateguard request-commit "message"
+    # heal / activate / push / commit → Dashboard only (signed ops)
+    # After init/capture/verify, wait ~1 heartbeat then Refresh on Dashboard
+
+  Dashboard: http://localhost:8080/instances/vps-d3b74b02c944#detail-stateguard
+  Docs:      docs/stateguard.md
+
+-------------------------------------------------------------------------------
 Docs
 -------------------------------------------------------------------------------
   README.md
@@ -118,5 +143,16 @@ Docs
   docs/managed-databases.md
   docs/licensing.md
   docs/cks.md
+  docs/stateguard.md
   license-server/README.md
   book.md
+
+vps-491c428ce873 
+Root
+clofix1234
+
+vps-d3b74b02c944
+Root
+clofix1234
+SSH: 127.0.0.1:22006  (Secure SSH gateway → dashboard OTP after password)
+

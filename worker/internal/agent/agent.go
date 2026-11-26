@@ -21,13 +21,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/clofix/filevps/worker/internal/capacity"
 	"github.com/clofix/filevps/worker/internal/config"
+	"github.com/clofix/filevps/worker/internal/engine/layerguard"
 	"github.com/clofix/filevps/worker/internal/engine/lifecycle"
 	"github.com/clofix/filevps/worker/internal/s3pool"
+	"github.com/clofix/filevps/worker/internal/sshgateway"
 	"github.com/clofix/filevps/worker/pkg/proto"
 	"github.com/clofix/filevps/worker/pkg/scheduler"
 )
@@ -59,6 +62,7 @@ type Agent struct {
 	results             []proto.OpResult
 	seen                map[string]bool
 	ops                 chan proto.Operation
+	fileWake            chan struct{}
 	logSources          []proto.LogSourceSpec
 }
 
@@ -88,15 +92,22 @@ func New(cfg config.Config, eng *lifecycle.Engine) (*Agent, error) {
 	}
 	engines, projects := databases.Inventory()
 	dockerMgr := wdocker.New(config.StateDir())
+	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		Certificates: []tls.Certificate{pair}, RootCAs: pool, MinVersion: tls.VersionTLS13}}}
 	agent := &Agent{Database: databases, databaseSlot: make(chan struct{}, 1), databaseEngines: engines, databaseProjects: projects, Kubernetes: kube, kubernetesSlot: make(chan struct{}, 1), Docker: dockerMgr, dockerSlot: make(chan struct{}, 1), Managed: manager,
 		Cfg: cfg, Engine: eng,
 		S3Pool: s3pool.New(cfg),
 		Col:    &capacity.Collector{StateDir: config.StateDir(), HostReserve: uint64(cfg.HostReserveMB) << 20, UserNS: cfg.UserNS},
-		hc: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
-			Certificates: []tls.Certificate{pair}, RootCAs: pool, MinVersion: tls.VersionTLS13}}},
-		seen: map[string]bool{}, ops: make(chan proto.Operation, 64),
+		hc:     hc,
+		seen: map[string]bool{}, ops: make(chan proto.Operation, 64), fileWake: make(chan struct{}, 1),
 	}
 	databases.Transfer = agent.databaseTransfer
+	guard := layerguard.New(config.StateDir())
+	gw, err := sshgateway.NewManager(config.StateDir(), cfg.ControllerURL, hc, guard, eng.SSHInstanceInfo)
+	if err != nil {
+		return nil, fmt.Errorf("ssh gateway: %w", err)
+	}
+	lifecycle.SetSSHGateway(gw)
 	return agent, nil
 }
 
@@ -213,8 +224,8 @@ func (a *Agent) Run(ctx context.Context) {
 		if err := a.beat(ctx); err != nil {
 			log.Printf("heartbeat: %v (instances keep running)", err)
 		}
-		// After a database job finishes, beat again immediately so explorer
-		// list/describe results reach the UI without waiting a full interval.
+		// After a database or file explorer job finishes, beat again immediately
+		// so list/upload results reach the UI without waiting a full interval.
 		if a.Database != nil {
 			select {
 			case <-a.Database.Wake():
@@ -223,10 +234,16 @@ func (a *Agent) Run(ctx context.Context) {
 			}
 		}
 		select {
+		case <-a.fileWake:
+			continue
+		default:
+		}
+		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		case <-wake:
+		case <-a.fileWake:
 		}
 	}
 }
@@ -322,6 +339,12 @@ func (a *Agent) beat(ctx context.Context) error {
 			a.addResult(proto.OpResult{OpID: op.ID, OK: true})
 			continue
 		}
+		// File explorer ops run inline so they are not stuck behind image pulls /
+		// StateGuard work on the serial executor, then wake an immediate heartbeat.
+		if op.VolumeFile != nil || op.InstanceFile != nil || op.Action == "volume-file" || op.Action == "instance-file" {
+			a.runFileOperation(op)
+			continue
+		}
 		select {
 		case a.ops <- op:
 		default:
@@ -329,6 +352,26 @@ func (a *Agent) beat(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (a *Agent) runFileOperation(op proto.Operation) {
+	var volumeFile *proto.VolumeFileResult
+	var err error
+	if op.VolumeFile != nil {
+		result, fileErr := a.Engine.ManageVolumeFile(*op.VolumeFile)
+		volumeFile, err = &result, fileErr
+	} else if op.InstanceFile != nil {
+		result, fileErr := a.Engine.ManageInstanceFile(*op.InstanceFile)
+		volumeFile, err = &result, fileErr
+	} else {
+		err = fmt.Errorf("missing file request")
+	}
+	r := proto.OpResult{OpID: op.ID, OK: err == nil, VolumeFile: volumeFile}
+	if err != nil {
+		r.Error = err.Error()
+		log.Printf("op %s %s: %v", op.ID, op.Action, err)
+	}
+	a.addResult(r)
 }
 
 func (a *Agent) requeue(r []proto.OpResult) {
@@ -341,6 +384,27 @@ func (a *Agent) addResult(r proto.OpResult) {
 	a.mu.Lock()
 	a.results = append(a.results, r)
 	a.mu.Unlock()
+	if strings.HasPrefix(r.OpID, "fileop/") || strings.HasPrefix(r.OpID, "ifileop/") {
+		a.signalFileWake()
+	}
+}
+
+func (a *Agent) signalFileWake() {
+	if a.fileWake == nil {
+		return
+	}
+	select {
+	case a.fileWake <- struct{}{}:
+	default:
+	}
+}
+
+// ReportStateGuard publishes a guest/host-API StateGuard result on the next heartbeat.
+func (a *Agent) ReportStateGuard(r proto.OpResult) {
+	if r.StateGuard == nil {
+		return
+	}
+	a.addResult(r)
 }
 
 func (a *Agent) executor(ctx context.Context) {
@@ -420,10 +484,63 @@ func (a *Agent) executor(ctx context.Context) {
 			if err == nil && op.VolumeFile != nil {
 				result, fileErr := a.Engine.ManageVolumeFile(*op.VolumeFile)
 				volumeFile, err = &result, fileErr
+			} else if err == nil && op.InstanceFile != nil {
+				result, fileErr := a.Engine.ManageInstanceFile(*op.InstanceFile)
+				volumeFile, err = &result, fileErr
 			} else if err == nil && op.Action == proto.ActionExportBackup {
 				backupArtifact, err = a.Engine.ExportBackupArchive(op.BackupID)
 			} else if err == nil && op.Action == proto.ActionImportBackup {
 				err = a.Engine.ImportBackupArchive(op.BackupID, op.BackupArtifact)
+			} else if err == nil && op.Action == proto.ActionStateGuardInit {
+				sg, sgErr := a.Engine.StateGuardInit(op.InstanceID)
+				err = sgErr
+				r := proto.OpResult{OpID: op.ID, OK: err == nil, StateGuard: &sg}
+				if err != nil {
+					r.Error = err.Error()
+					log.Printf("op %s %s: %v", op.ID, op.Action, err)
+				}
+				a.addResult(r)
+				continue
+			} else if err == nil && op.Action == proto.ActionStateGuardCapture {
+				sg, sgErr := a.Engine.StateGuardCapture(op.InstanceID)
+				err = sgErr
+				r := proto.OpResult{OpID: op.ID, OK: err == nil, StateGuard: &sg}
+				if err != nil {
+					r.Error = err.Error()
+					log.Printf("op %s %s: %v", op.ID, op.Action, err)
+				}
+				a.addResult(r)
+				continue
+			} else if err == nil && op.Action == proto.ActionStateGuardActivate {
+				sg, sgErr := a.Engine.StateGuardActivateRestore(op.InstanceID, op.StateGuardCommitID, op.StateGuardRestoreFrom)
+				err = sgErr
+				r := proto.OpResult{OpID: op.ID, OK: err == nil, StateGuard: &sg}
+				if err != nil {
+					r.Error = err.Error()
+					log.Printf("op %s %s: %v", op.ID, op.Action, err)
+				}
+				a.addResult(r)
+				continue
+			} else if err == nil && op.Action == proto.ActionStateGuardVerify {
+				sg, sgErr := a.Engine.StateGuardVerify(op.InstanceID)
+				err = sgErr
+				r := proto.OpResult{OpID: op.ID, OK: err == nil, StateGuard: &sg}
+				if err != nil {
+					r.Error = err.Error()
+					log.Printf("op %s %s: %v", op.ID, op.Action, err)
+				}
+				a.addResult(r)
+				continue
+			} else if err == nil && op.Action == proto.ActionStateGuardHeal {
+				sg, sgErr := a.Engine.StateGuardHeal(op.InstanceID)
+				err = sgErr
+				r := proto.OpResult{OpID: op.ID, OK: err == nil, StateGuard: &sg}
+				if err != nil {
+					r.Error = err.Error()
+					log.Printf("op %s %s: %v", op.ID, op.Action, err)
+				}
+				a.addResult(r)
+				continue
 			} else if err == nil {
 				err = a.Engine.Apply(op)
 			}

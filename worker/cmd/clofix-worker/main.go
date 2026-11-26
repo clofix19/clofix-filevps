@@ -3,11 +3,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -16,6 +18,8 @@ import (
 	"github.com/clofix/filevps/worker/internal/config"
 	"github.com/clofix/filevps/worker/internal/engine/lifecycle"
 	"github.com/clofix/filevps/worker/internal/engine/namespaces"
+	"github.com/clofix/filevps/worker/internal/engine/stateguard"
+	"github.com/clofix/filevps/worker/internal/hostapi"
 	"github.com/clofix/filevps/worker/internal/hostcheck"
 	"github.com/clofix/filevps/worker/internal/swap"
 )
@@ -27,6 +31,7 @@ func usage() {
   check               validate host kernel features
   status              list local instances
   fx                  guest-engine CLI: create|start|exec|delete
+  stateguard          StateGuard host ops: init|status|diff|capture|activate|verify|heal <instance-id> [commit-id]
   version`)
 	os.Exit(2)
 }
@@ -99,11 +104,87 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "stateguard":
+		if err := runStateGuard(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "run":
 		run()
 	default:
 		usage()
 	}
+}
+
+func runStateGuard(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: clofix-worker stateguard <init|status|diff|capture|activate|verify|heal> <instance-id> [commit-id]")
+	}
+	cmd, id := args[0], args[1]
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	eng := lifecycle.New(cfg)
+	if err := eng.Load(); err != nil {
+		return err
+	}
+	switch cmd {
+	case "init":
+		out, err := eng.StateGuardInit(id)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+	case "capture", "diff":
+		out, err := eng.StateGuardCapture(id)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+	case "activate":
+		commitID := ""
+		if len(args) > 2 {
+			commitID = args[2]
+		}
+		out, err := eng.StateGuardActivate(id, commitID)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+	case "verify":
+		out, err := eng.StateGuardVerify(id)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+	case "heal":
+		out, err := eng.StateGuardHeal(id)
+		if err != nil {
+			return err
+		}
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+	case "status":
+		path := filepath.Join(config.StateDir(), "instances", id, "stateguard", "last-capture.json")
+		b, err := os.ReadFile(path)
+		if err != nil {
+			_, initErr := stateguard.InitRepo(config.StateDir(), id)
+			if initErr != nil {
+				return fmt.Errorf("no capture yet (%v); init: %w", err, initErr)
+			}
+			fmt.Println(`{"instance_id":"` + id + `","message":"repo ready, no capture yet"}`)
+			return nil
+		}
+		fmt.Println(string(b))
+	default:
+		return fmt.Errorf("unknown stateguard command %q", cmd)
+	}
+	return nil
 }
 
 func run() {
@@ -129,6 +210,19 @@ func run() {
 	if err := eng.Load(); err != nil {
 		log.Printf("engine load: %v", err)
 	}
+	hostAPI := hostapi.New(eng)
+	lifecycle.SetHostAPIRegistrar(hostAPI)
+	// Re-register tokens for existing instances so guest proxies work after restart.
+	for _, st := range eng.Statuses() {
+		if tok, err := hostapi.EnsureInstanceToken(eng.StateDir, st.ID); err == nil {
+			hostAPI.SetToken(st.ID, tok)
+		}
+	}
+	go func() {
+		if err := hostAPI.ListenAndServe(); err != nil {
+			log.Printf("host API: %v", err)
+		}
+	}()
 	go eng.Reconcile()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -145,6 +239,7 @@ func run() {
 		case <-time.After(5 * time.Second):
 		}
 	}
+	hostAPI.SetResultSink(ag)
 	log.Printf("clofix-worker %s running as %s", agent.Version, cfg.WorkerID)
 	ag.Run(ctx) // instances are intentionally left running on worker shutdown
 	log.Println("clofix-worker stopped")

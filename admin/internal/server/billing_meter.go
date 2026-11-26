@@ -43,6 +43,8 @@ func usageRateNames(usage string) []string {
 		return []string{"efs", "ssd"}
 	case "s3":
 		return []string{"s3", "ssd"}
+	case "stateguard_storage":
+		return []string{"stateguard_storage", "s3", "ssd"}
 	case "lb":
 		return []string{"lb", "ipv4", "app"}
 	case "cks":

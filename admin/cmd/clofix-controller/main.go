@@ -11,6 +11,8 @@ import (
 
 	"github.com/clofix/filevps/admin/internal/pki"
 	"github.com/clofix/filevps/admin/internal/server"
+	"github.com/clofix/filevps/admin/internal/sshsecure"
+	"github.com/clofix/filevps/admin/internal/stateguard"
 	"github.com/clofix/filevps/admin/internal/store"
 )
 
@@ -42,8 +44,13 @@ func main() {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.Cert)
 
+	if err := sshsecure.InitPepper(dataDir); err != nil {
+		log.Printf("ssh otp pepper: %v (continuing)", err)
+	}
 	st := newStore()
 	srv := server.New(st, ca, "", env("CLOFIX_UI_DIR", "web/admin-ui"))
+	srv.ConfigureSSHSecure(sshsecure.NewRepositoryFromDB(sshSecureDB()))
+	srv.ConfigureStateGuard(stateguard.NewRepositoryFromDB(sshSecureDB()))
 	if err := srv.EnsureBootstrapAdmin(); err != nil {
 		log.Fatal(err)
 	}
@@ -54,6 +61,7 @@ func main() {
 	go srv.RunHealthScheduler(context.Background())
 	go srv.RunLicenseScheduler(context.Background())
 	go srv.RunDatabaseScheduler(context.Background())
+	go srv.RunStateGuardScheduler(context.Background())
 	go srv.ServeDNS(env("CLOFIX_DNS_LISTEN", ":53"))
 	go srv.ServeHTTPNames(env("CLOFIX_HTTP_LISTEN", ":80"))
 	go srv.ServeHTTPSNames(env("CLOFIX_HTTPS_LISTEN", ":443"))

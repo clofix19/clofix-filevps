@@ -142,6 +142,10 @@ func protectionEnabled(spec proto.InstanceSpec) bool {
 	return spec.ProtectionMode == nil || *spec.ProtectionMode
 }
 
+func sshSecureEnabled(spec proto.InstanceSpec) bool {
+	return proto.SSHSecureEnabled(spec)
+}
+
 func sshLoginBlocked(spec proto.InstanceSpec) bool {
 	return spec.SSHLoginBlocked != nil && *spec.SSHLoginBlocked
 }
@@ -342,7 +346,10 @@ func (e *Engine) configureSSHFiles(id string, spec proto.InstanceSpec, owner int
 
 func sshdAuthConfig(spec proto.InstanceSpec) string {
 	brand := "Banner /etc/issue.net\nPrintMotd yes\n"
-	if protectionEnabled(spec) {
+	// When Secure SSH Access is enabled, the host gateway enforces OTP and
+	// LayerGuard write authorization. Skip ForceCommand so authorized sessions
+	// can reach a real shell after the gateway proxies to guest sshd.
+	if protectionEnabled(spec) && !sshSecureEnabled(spec) {
 		brand += "ForceCommand /etc/clofix-protected-shell\n"
 	}
 	if spec.PasswordAuth {
@@ -420,6 +427,15 @@ func (e *Engine) setRootPassword(id, password string) error {
 	_ = os.Lchown(next, owner, owner)
 	script := "cp -f /etc/shadow.clofix-next /etc/shadow && rm -f /etc/shadow.clofix-next && chmod 640 /etc/shadow && kill -HUP 1 2>/dev/null || true"
 	if err := e.guestExec(id, m.Pid, "/bin/sh", []string{"-c", script}); err != nil {
+		// Host-side fallback: when guest root is busy/RO momentarily, rewrite the
+		// live overlay view from the host merged mount (same upperdir).
+		mergedShadow := filepath.Join(e.merged(id), "etc", "shadow")
+		if werr := os.WriteFile(mergedShadow, body, 0o640); werr == nil {
+			_ = os.Lchown(mergedShadow, owner, owner)
+			_ = os.Remove(next)
+			_ = e.guestExec(id, m.Pid, "/bin/sh", []string{"-c", "kill -HUP 1 2>/dev/null || true"})
+			return nil
+		}
 		_ = os.Remove(next)
 		return fmt.Errorf("apply root password in guest: %w", err)
 	}
@@ -585,6 +601,9 @@ func (e *Engine) Create(id string, spec proto.InstanceSpec) error {
 	}
 	if err := e.configureSSHFiles(id, spec, owner); err != nil {
 		return err
+	}
+	if err := e.injectHostAPI(id); err != nil {
+		return fmt.Errorf("inject host API: %w", err)
 	}
 	created := time.Now()
 	if hadExisting {
@@ -958,6 +977,9 @@ func (e *Engine) Start(id string) error {
 	if err := e.configureSSHFiles(id, m.Spec, e.guestOwner(m)); err != nil {
 		return fail(fmt.Errorf("configure SSH: %w", err))
 	}
+	if err := e.injectHostAPI(id); err != nil {
+		return fail(fmt.Errorf("inject host API: %w", err))
+	}
 	if err := e.configureHostname(m); err != nil {
 		return fail(fmt.Errorf("configure hostname: %w", err))
 	}
@@ -1099,6 +1121,7 @@ func (e *Engine) Start(id string) error {
 	case <-time.After(1500 * time.Millisecond):
 	}
 	e.setState(m, proto.StateRunning, "")
+	e.ensureSSHGateway(m)
 	go e.ensureGuestSystemd(id)
 	go e.ensureGuestSSHD(id)
 	go func() { // reap and record exit
@@ -1127,6 +1150,7 @@ func (e *Engine) Stop(id string) error {
 	if err != nil {
 		return err
 	}
+	e.stopSSHGateway(id)
 	e.mu.Lock()
 	m.Desired = "stopped"
 	e.mu.Unlock()
@@ -1284,6 +1308,15 @@ func (e *Engine) Apply(op proto.Operation) error {
 			return errors.New("protection update requires protection_mode")
 		}
 		return e.UpdateProtection(op.InstanceID, *op.Spec.ProtectionMode)
+	case proto.ActionUpdateSSHSecure:
+		if op.Spec == nil || op.Spec.SSHSecureAccess == nil {
+			return errors.New("ssh secure update requires ssh_secure_access")
+		}
+		return e.UpdateSSHSecure(op.InstanceID, *op.Spec.SSHSecureAccess)
+	case proto.ActionRevokeSSHSession:
+		return e.RevokeSSHSession(op.InstanceID, op.SSHSessionID)
+	case proto.ActionStateGuardInit, proto.ActionStateGuardCapture, proto.ActionStateGuardActivate, proto.ActionStateGuardVerify, proto.ActionStateGuardHeal:
+		return errors.New("stateguard ops must use StateGuardInit/StateGuardCapture/StateGuardActivate/StateGuardVerify/StateGuardHeal")
 	case proto.ActionUpdateSSHLogin:
 		if op.Spec == nil || op.Spec.SSHLoginBlocked == nil {
 			return errors.New("SSH login update requires ssh_login_blocked")

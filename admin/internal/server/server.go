@@ -29,6 +29,8 @@ import (
 	kubernetesState "github.com/clofix/filevps/admin/internal/kubernetes"
 	"github.com/clofix/filevps/admin/internal/objectstore"
 	"github.com/clofix/filevps/admin/internal/pki"
+	"github.com/clofix/filevps/admin/internal/sshsecure"
+	"github.com/clofix/filevps/admin/internal/stateguard"
 	"github.com/clofix/filevps/admin/internal/store"
 	"github.com/clofix/filevps/worker/pkg/proto"
 	"github.com/clofix/filevps/worker/pkg/scheduler"
@@ -85,6 +87,9 @@ type Server struct {
 	s3Pool          *s3PoolSettings
 	mfaMu           sync.Mutex
 	mfaPending      map[string]mfaChallenge
+	SSHSecure        *sshsecure.Service
+	StateGuard       *stateguard.Service
+	stateGuardSigner stateguard.Signer
 }
 
 type volumeFileWaiter struct {
@@ -150,6 +155,8 @@ func (s *Server) AdminHandler() http.Handler {
 	s.dnsRoutes(mux)
 	s.vpcRoutes(mux)
 	s.sshKeyRoutes(mux)
+	s.sshSecureRoutes(mux)
+	s.stateGuardRoutes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /api/ca.pem", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-pem-file")
@@ -249,6 +256,13 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{id}/logs", s.auth(s.instanceLogs))
 	mux.HandleFunc("GET /api/instances/{id}/waf/logs", s.auth(s.wafErrorLogs))
 	mux.HandleFunc("GET /api/instances/{id}/terminal", s.auth(s.instanceTerminal))
+	mux.HandleFunc("GET /api/instances/{id}/files", s.auth(s.listInstanceFiles))
+	mux.HandleFunc("GET /api/instances/{id}/file", s.auth(s.readInstanceFile))
+	mux.HandleFunc("PUT /api/instances/{id}/file", s.auth(s.writeInstanceFile))
+	mux.HandleFunc("DELETE /api/instances/{id}/file", s.auth(s.deleteInstanceFile))
+	mux.HandleFunc("POST /api/instances/{id}/folder", s.auth(s.createInstanceFolder))
+	mux.HandleFunc("GET /api/instances/{id}/archive", s.auth(s.archiveInstanceFolder))
+	mux.HandleFunc("POST /api/instances/{id}/move", s.auth(s.moveInstanceObject))
 	mux.HandleFunc("POST /api/instances", s.auth(s.createInstance))
 	mux.HandleFunc("POST /api/instances/{id}/retry", s.auth(s.retryInstance))
 	mux.HandleFunc("POST /api/instances/{id}/start", s.auth(s.instanceOp(proto.ActionStart)))
@@ -655,8 +669,14 @@ func (s *Server) setInstancePassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "cannot change password while VPS is deleting")
 		return
 	}
+	if !s.requireLiveWorker(w, inst.WorkerID) {
+		return
+	}
 	previous := inst
 	inst.Spec.PasswordAuth = true
+	// Mark pending so the UI can wait for worker success instead of treating
+	// an already-enabled password_auth flag as "applied".
+	inst.Error = "password update pending"
 	if err := s.Store.SaveInstance(inst); err != nil {
 		fail(w, http.StatusInternalServerError, "could not save password setting")
 		return
@@ -668,7 +688,7 @@ func (s *Server) setInstancePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "instance.password", id, "queued", nil)
-	writeJSON(w, http.StatusAccepted, map[string]any{"id": id, "queued": true})
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": id, "queued": true, "password_auth": true})
 }
 
 func (s *Server) setInstanceHostname(w http.ResponseWriter, r *http.Request) {
@@ -2934,6 +2954,7 @@ func (s *Server) WorkerHandler() http.Handler {
 	s.databaseWorkerRoutes(mux)
 	s.kubernetesWorkerRoutes(mux)
 	s.dockerWorkerRoutes(mux)
+	s.sshSecureWorkerRoutes(mux)
 	return mux
 }
 
@@ -3225,6 +3246,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.recordManagedApps(id, hb.ManagedApps)
 	s.recordExecutionProgress(id, hb.ExecutionProgress)
 	for _, res := range hb.Results {
+		if res.StateGuard != nil {
+			s.completeStateGuardResult(id, res)
+		}
 		if strings.HasPrefix(res.OpID, "managed/") {
 			s.completeManaged(id, res)
 			continue
@@ -3233,7 +3257,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			s.completeExecution(id, res)
 			continue
 		}
-		if strings.HasPrefix(res.OpID, "fileop/") {
+		if strings.HasPrefix(res.OpID, "fileop/") || strings.HasPrefix(res.OpID, "ifileop/") {
 			s.completeVolumeFileResult(id, res)
 			continue
 		}
@@ -3314,8 +3338,18 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			}
 		case parts[1] == proto.ActionConfigureClusterNode || parts[1] == proto.ActionJoinCluster:
 			s.completeClusterServiceOp(parts[0], parts[1], res)
+		case res.OK && parts[1] == proto.ActionSetPassword:
+			if inst.Error == "password update pending" || strings.HasPrefix(inst.Error, "password update failed:") {
+				inst.Error = ""
+				_ = s.Store.SaveInstance(inst)
+			}
 		case !res.OK:
-			if parts[1] == proto.ActionServiceControl {
+			if parts[1] == proto.ActionSetPassword {
+				inst.Error = "password update failed: " + res.Error
+				_ = s.Store.SaveInstance(inst)
+				_ = s.Store.AuditScoped(inst.AccountID, "", id, "op."+parts[1], inst.ID, "failed", "")
+				continue
+			} else if parts[1] == proto.ActionServiceControl {
 				inst.Error = "service action failed: " + res.Error
 			} else if parts[1] == proto.ActionInstallService {
 				inst.Error = "service installation failed: " + res.Error

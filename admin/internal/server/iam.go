@@ -154,7 +154,7 @@ func permissionResource(path string) string {
 				return "services"
 			}
 		}
-		for _, part := range []string{"/protection", "/ssh-login", "/delete-protection", "/waf", "/ports"} {
+		for _, part := range []string{"/protection", "/ssh-login", "/delete-protection", "/waf", "/ports", "/ssh-secure"} {
 			if strings.Contains(path, part) {
 				return "security"
 			}
