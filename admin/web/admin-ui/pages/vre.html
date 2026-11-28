@@ -1,0 +1,295 @@
+{{define "content"}}
+<section class="page active" id="page-vre">
+  <div class="section-head"><div><p class="eyebrow">Compute</p><h2>Virtual Resource Engine</h2><p>Logical vRAM and vCPU pools with pressure-aware admission. ZRAM is host-wide and never counted as physical RAM.</p></div><button class="primary" type="button" id="vre-refresh">Refresh</button></div>
+  <p class="message" id="vre-page-message" role="status" aria-live="polite"></p>
+  <div class="settings-layout">
+    <nav class="settings-nav" aria-label="VRE sections">
+      <a href="#vre-overview" data-settings-link aria-controls="vre-overview" aria-current="location"><strong>Overview</strong><span>Pools · pressure</span></a>
+      <a href="#vre-vram" data-settings-link aria-controls="vre-vram"><strong>vRAM</strong><span>Virtual memory pool</span></a>
+      <a href="#vre-vcpu" data-settings-link aria-controls="vre-vcpu"><strong>vCPU</strong><span>Virtual CPU pool</span></a>
+      <a href="#vre-zram" data-settings-link aria-controls="vre-zram"><strong>ZRAM</strong><span>Host compressed swap</span></a>
+      <a href="#vre-optimization" data-settings-link aria-controls="vre-optimization"><strong>Optimization</strong><span>Auto reclaim · modes</span></a>
+      <a href="#vre-vps" data-settings-link aria-controls="vre-vps"><strong>VPS usage</strong><span>Logical seats</span></a>
+      <a href="#vre-history" data-settings-link aria-controls="vre-history"><strong>History</strong><span>Config changes</span></a>
+      <a href="#vre-settings" data-settings-link aria-controls="vre-settings"><strong>Settings</strong><span>Apply · reset</span></a>
+    </nav>
+    <div class="settings-content">
+      <div class="panel settings-section" id="vre-overview" data-settings-panel aria-labelledby="vre-heading-overview">
+        <h2 id="vre-heading-overview" tabindex="-1">Overview</h2>
+        <p class="muted">Live host vs virtual pool usage. Numbers refresh with worker heartbeats.</p>
+        <p id="vre-active-factors" style="font-size:1.15rem;font-weight:600;margin:.5rem 0 1rem">Active pools: …</p>
+        <div id="vre-opt-badges" class="muted" style="margin-bottom:.75rem"></div>
+        <div class="form-grid" id="vre-metric-cards" style="margin-bottom:1rem">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Host RAM (physical)</div>
+            <div id="vre-num-ram" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="meter bit-meter" role="progressbar" aria-label="Host RAM"><div class="meter-fill" id="vre-bar-ram"></div></div>
+            <svg id="vre-donut-ram" viewBox="0 0 72 72" width="72" height="72" style="margin-top:10px" aria-hidden="true"></svg>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Host CPU (util)</div>
+            <div id="vre-num-cpu" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="meter bit-meter" role="progressbar" aria-label="Host CPU util"><div class="meter-fill" id="vre-bar-cpu"></div></div>
+            <svg id="vre-donut-cpu" viewBox="0 0 72 72" width="72" height="72" style="margin-top:10px" aria-hidden="true"></svg>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">vRAM seats</div>
+            <div id="vre-num-vram" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="meter bit-meter" role="progressbar" aria-label="vRAM seats"><div class="meter-fill" id="vre-bar-vram"></div></div>
+            <svg id="vre-donut-vram" viewBox="0 0 72 72" width="72" height="72" style="margin-top:10px" aria-hidden="true"></svg>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">vCPU seats</div>
+            <div id="vre-num-vcpu" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="meter bit-meter" role="progressbar" aria-label="vCPU seats"><div class="meter-fill" id="vre-bar-vcpu"></div></div>
+            <svg id="vre-donut-vcpu" viewBox="0 0 72 72" width="72" height="72" style="margin-top:10px" aria-hidden="true"></svg>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">ZRAM</div>
+            <div id="vre-num-zram" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="meter bit-meter" role="progressbar" aria-label="ZRAM usage"><div class="meter-fill" id="vre-bar-zram"></div></div>
+            <svg id="vre-donut-zram" viewBox="0 0 72 72" width="72" height="72" style="margin-top:10px" aria-hidden="true"></svg>
+          </div>
+        </div>
+        <div class="panel" style="padding:14px;margin-bottom:1rem">
+          <div class="usage-head"><span>Usage trend</span><span class="muted" id="vre-spark-legend">actual RAM · vRAM · CPU%</span></div>
+          <svg id="vre-spark" viewBox="0 0 640 160" width="100%" height="160" class="chart-svg" role="img" aria-label="VRE usage trend"></svg>
+        </div>
+        <div class="table-wrap"><table id="vre-workers-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-vram" data-settings-panel hidden aria-labelledby="vre-heading-vram">
+        <h2 id="vre-heading-vram" tabindex="-1">vRAM pool</h2>
+        <p class="muted" id="vre-vram-summary">Logical virtual memory seats vs physical host RAM.</p>
+        <div class="form-grid" style="margin:1rem 0">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Allocated vRAM</div>
+            <div id="vre-vram-card-used" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-vram-card-used-sub">of virtual pool</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Virtual pool size</div>
+            <div id="vre-vram-card-pool" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-vram-card-pool-sub">factor × usable RAM</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Available vRAM</div>
+            <div id="vre-vram-card-free" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted">remaining seats</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Physical RAM (actual)</div>
+            <div id="vre-vram-card-phys" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-vram-card-phys-sub">host used / total</div>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:1rem;align-items:center">
+          <div class="panel" style="padding:16px;display:flex;gap:18px;align-items:center">
+            <svg id="vre-vram-page-donut" viewBox="0 0 120 120" width="120" height="120" aria-label="vRAM donut"></svg>
+            <div style="flex:1;min-width:0">
+              <div id="vre-vram-numbers" style="font-size:1.15rem;font-weight:650;margin-bottom:.65rem"></div>
+              <div class="meter bit-meter" role="progressbar" aria-label="vRAM pool"><div class="meter-fill" id="vre-vram-page-bar"></div></div>
+              <div class="muted" style="margin-top:.55rem" id="vre-vram-bar-caption"></div>
+            </div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="usage-head"><span>vRAM trend</span><span class="muted">GiB allocated</span></div>
+            <svg id="vre-vram-spark" viewBox="0 0 640 140" width="100%" height="140" class="chart-svg" role="img" aria-label="vRAM trend"></svg>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="vre-vram-workers-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-vcpu" data-settings-panel hidden aria-labelledby="vre-heading-vcpu">
+        <h2 id="vre-heading-vcpu" tabindex="-1">vCPU pool</h2>
+        <p class="muted" id="vre-vcpu-summary">Logical virtual CPU seats vs physical host cores.</p>
+        <div class="form-grid" style="margin:1rem 0">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Allocated vCPU</div>
+            <div id="vre-vcpu-card-used" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted">of virtual pool</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Virtual pool size</div>
+            <div id="vre-vcpu-card-pool" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-vcpu-card-pool-sub">factor × host cores</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Available vCPU</div>
+            <div id="vre-vcpu-card-free" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted">remaining seats</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Host CPU (busy cores)</div>
+            <div id="vre-vcpu-card-phys" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-vcpu-card-phys-sub">allocated / cores · util</div>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:1rem;align-items:center">
+          <div class="panel" style="padding:16px;display:flex;gap:18px;align-items:center">
+            <svg id="vre-vcpu-page-donut" viewBox="0 0 120 120" width="120" height="120" aria-label="vCPU donut"></svg>
+            <div style="flex:1;min-width:0">
+              <div id="vre-vcpu-numbers" style="font-size:1.15rem;font-weight:650;margin-bottom:.65rem"></div>
+              <div class="meter bit-meter" role="progressbar" aria-label="vCPU pool"><div class="meter-fill" id="vre-vcpu-page-bar"></div></div>
+              <div class="muted" style="margin-top:.55rem" id="vre-vcpu-bar-caption"></div>
+            </div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="usage-head"><span>vCPU trend</span><span class="muted">cores allocated</span></div>
+            <svg id="vre-vcpu-spark" viewBox="0 0 640 140" width="100%" height="140" class="chart-svg" role="img" aria-label="vCPU trend"></svg>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="vre-vcpu-workers-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-zram" data-settings-panel hidden aria-labelledby="vre-heading-zram">
+        <h2 id="vre-heading-zram" tabindex="-1">ZRAM</h2>
+        <p class="muted" id="vre-zram-summary">Host-wide compressed swap. Logical size is never counted as physical RAM.</p>
+        <div class="form-grid" style="margin:1rem 0">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Device size</div>
+            <div id="vre-zram-card-size" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-zram-card-algo">algorithm</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Original data</div>
+            <div id="vre-zram-card-orig" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted">uncompressed stored</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Compressed</div>
+            <div id="vre-zram-card-comp" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted" id="vre-zram-card-ratio">ratio</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Mem used (device)</div>
+            <div id="vre-zram-card-mem" style="font-size:1.5rem;font-weight:700;margin:.4rem 0">-</div>
+            <div class="muted">kernel mm_stat</div>
+          </div>
+        </div>
+        <div class="form-grid" style="margin-bottom:1rem;align-items:center">
+          <div class="panel" style="padding:16px;display:flex;gap:18px;align-items:center">
+            <svg id="vre-zram-page-donut" viewBox="0 0 120 120" width="120" height="120" aria-label="ZRAM donut"></svg>
+            <div style="flex:1;min-width:0">
+              <div id="vre-zram-numbers" style="font-size:1.15rem;font-weight:650;margin-bottom:.65rem"></div>
+              <div class="meter bit-meter" role="progressbar" aria-label="ZRAM page"><div class="meter-fill" id="vre-zram-page-bar"></div></div>
+              <div class="muted" style="margin-top:.55rem" id="vre-zram-bar-caption"></div>
+            </div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="usage-head"><span>ZRAM trend</span><span class="muted">compressed GiB</span></div>
+            <svg id="vre-zram-spark" viewBox="0 0 640 140" width="100%" height="140" class="chart-svg" role="img" aria-label="ZRAM trend"></svg>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="vre-zram-workers-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-optimization" data-settings-panel hidden aria-labelledby="vre-heading-optimization">
+        <h2 id="vre-heading-optimization" tabindex="-1">Resource optimization</h2>
+        <p class="muted">Allocate virtually. Consume on demand. Reclaim automatically. Safety controls apply to Optimize Now and automatic cycles.</p>
+        <div class="form-grid" style="margin:1rem 0">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Status</div>
+            <div id="vre-opt-status" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-mode-label">mode</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Physical RAM</div>
+            <div id="vre-opt-phys-ram" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-vram-cap">configured vRAM</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Memory reclaimed</div>
+            <div id="vre-opt-reclaimed" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-reclaimable">reclaimable</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">ZRAM saved</div>
+            <div id="vre-opt-zram-saved" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-zram-ratio">effective savings</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">CPU util / pressure</div>
+            <div id="vre-opt-cpu" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-cpu-sub">throttling · PSI</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Operations</div>
+            <div id="vre-opt-ops" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-ops-sub">ok · fail · skip</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Last / next cycle</div>
+            <div id="vre-opt-last" style="font-size:1.1rem;font-weight:650;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-next">next monitoring</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Engine overhead</div>
+            <div id="vre-opt-overhead" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-opt-rss">RSS</div>
+          </div>
+        </div>
+        <form id="vre-opt-form" class="form-grid" style="margin-bottom:1rem">
+          <div class="form-field form-span"><label class="check-row" for="vre-opt-enabled"><input id="vre-opt-enabled" type="checkbox" checked> Enable automatic optimization</label></div>
+          <div class="form-field"><label for="vre-opt-mode">Mode</label>
+            <select id="vre-opt-mode">
+              <option value="balanced">Balanced (60s)</option>
+              <option value="aggressive">Aggressive (30s)</option>
+              <option value="max_density">Maximum density (10s)</option>
+            </select>
+          </div>
+          <div class="form-field"><label for="vre-opt-interval-custom">Interval override (sec, 0=mode)</label><input id="vre-opt-interval-custom" type="number" min="0" step="1" value="0"></div>
+          <div class="form-field"><label for="vre-opt-max-reclaim">Max reclaim / cycle (MiB)</label><input id="vre-opt-max-reclaim" type="number" min="8" step="8" value="128"></div>
+          <div class="form-field"><label for="vre-opt-host-free-skip">Skip when free RAM above (MiB)</label><input id="vre-opt-host-free-skip" type="number" min="0" step="64" value="1024"></div>
+          <div class="form-field"><label for="vre-opt-psi-mem">Max mem PSI</label><input id="vre-opt-psi-mem" type="number" min="1" max="100" step="0.5" value="25"></div>
+          <div class="form-field"><label for="vre-opt-psi-cpu">Max CPU PSI</label><input id="vre-opt-psi-cpu" type="number" min="1" max="100" step="0.5" value="40"></div>
+          <div class="form-actions row-actions form-span">
+            <button class="primary" type="submit">Save policy</button>
+            <button class="secondary" type="button" id="vre-opt-now">Optimize Now</button>
+            <button class="secondary" type="button" id="vre-opt-pause">Pause</button>
+            <button class="secondary" type="button" id="vre-opt-resume">Resume</button>
+          </div>
+        </form>
+        <div class="table-wrap"><table id="vre-opt-vps-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-vps" data-settings-panel hidden aria-labelledby="vre-heading-vps">
+        <h2 id="vre-heading-vps" tabindex="-1">VPS usage</h2>
+        <div class="table-wrap"><table id="vre-vps-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-history" data-settings-panel hidden aria-labelledby="vre-heading-history">
+        <h2 id="vre-heading-history" tabindex="-1">Optimization &amp; config history</h2>
+        <div class="table-wrap"><table id="vre-history-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-settings" data-settings-panel hidden aria-labelledby="vre-heading-settings">
+        <h2 id="vre-heading-settings" tabindex="-1">Settings</h2>
+        <p class="muted" id="vre-settings-hint">Form values load from the saved controller config. After Apply you should see the same factors here and on Overview.</p>
+        <form id="vre-settings-form" class="form-grid">
+          <div class="form-field"><label for="vre-vram-factor">vRAM factor</label><input id="vre-vram-factor" type="number" min="0.1" step="0.1" required value="4"></div>
+          <div class="form-field"><label for="vre-vcpu-factor">vCPU factor</label><input id="vre-vcpu-factor" type="number" min="0.1" step="0.1" required value="4"></div>
+          <div class="form-field"><label for="vre-host-reserve">Host reserve (MiB)</label><input id="vre-host-reserve" type="number" min="64" step="64" required></div>
+          <div class="form-field"><label for="vre-max-psi">Max PSI mem (%)</label><input id="vre-max-psi" type="number" min="1" max="100" step="0.5" required></div>
+          <div class="form-field"><label for="vre-opt-interval">Optimize interval (sec)</label><input id="vre-opt-interval" type="number" min="5" step="1" required></div>
+
+          <div class="form-field form-span"><strong>Optimization engines</strong></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-zram-enabled"><input id="vre-zram-enabled" type="checkbox"> ZRAM Kernel Integration</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-optimize-ram"><input id="vre-optimize-ram" type="checkbox"> RAM Optimization</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-optimize-cpu"><input id="vre-optimize-cpu" type="checkbox"> CPU Optimization</label></div>
+          <div class="form-field"><label for="vre-zram-mem-limit">ZRAM physical mem limit (MiB)</label><input id="vre-zram-mem-limit" type="number" min="0" step="64" value="0"></div>
+
+          <div class="form-field"><label for="vre-zram-size">ZRAM size (MiB)</label><input id="vre-zram-size" type="number" min="0" step="64"></div>
+          <div class="form-field"><label for="vre-zram-algo">ZRAM algorithm</label>
+            <select id="vre-zram-algo">
+              <option value="lz4">LZ4</option>
+              <option value="zstd">ZSTD</option>
+              <option value="lzo">LZO</option>
+              <option value="lzo-rle">LZO-RLE</option>
+            </select>
+          </div>
+          <div class="form-field form-span"><label class="check-row" for="vre-keep-seat"><input id="vre-keep-seat" type="checkbox"> Keep logical seat when VPS stopped</label></div>
+          <div class="form-actions row-actions form-span">
+            <button class="primary" type="submit">Apply</button>
+            <button class="secondary" type="button" id="vre-reset">Reset defaults</button>
+            <button class="secondary" type="button" id="vre-rollback">Rollback</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+{{end}}
