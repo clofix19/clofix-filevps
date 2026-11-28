@@ -24,6 +24,10 @@
       <div class="panel settings-section" id="billing-resources" data-settings-panel aria-labelledby="billing-heading-resources" hidden>
         <h2 id="billing-heading-resources" tabindex="-1">Live resources</h2>
         <p class="muted">Scanned VPS, CKS clusters, Redis clusters, Docker apps/Compose/containers/volumes/backups, load balancers, databases, deployed applications, volumes, backups, S3 and EFS. CKS bills a control-plane unit plus node CPU/RAM/disk; Redis Cluster bills the topology unit while member VPS stay on the FileVPS rows; Docker and Compose bill a Docker unit plus reserved CPU/RAM on host engine; Docker named volumes and volume backups bill Volume/Backup GB; attached LBs stay on the Load Balancer row. Amounts are the current monthly estimate from <a href="/settings#settings-resource-pricing">Settings → Resource Pricing</a>. A stopped VPS, database or Docker app is billed for storage only (or zero for Docker compute). Hourly usage is tracked on Due bill.</p>
+        <div class="inline-fields" data-billing-manage style="margin:8px 0 10px;gap:8px;align-items:center">
+          <button class="primary" type="button" id="billing-inventory-invoice-selected">Create invoices for selected</button>
+          <span class="muted" style="font-size:12px">Same client → one invoice with all selected lines. Different clients → one invoice each.</span>
+        </div>
         <p class="message" id="billing-inventory-message" role="status" aria-live="polite"></p>
         <div class="table-wrap"><table id="billing-inventory-table"></table></div>
       </div>

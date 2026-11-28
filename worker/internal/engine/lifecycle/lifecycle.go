@@ -26,6 +26,7 @@ import (
 	"github.com/clofix/filevps/worker/internal/engine/image"
 	"github.com/clofix/filevps/worker/internal/engine/network"
 	"github.com/clofix/filevps/worker/internal/netstats"
+	"github.com/clofix/filevps/worker/internal/vresource"
 	"github.com/clofix/filevps/worker/pkg/proto"
 )
 
@@ -66,6 +67,7 @@ type Engine struct {
 	Images   *image.Manager
 	CG       *cgroups.Manager
 	Network  *network.Manager
+	VRE      *vresource.Engine
 
 	mu                sync.Mutex
 	meta              map[string]*Meta
@@ -131,11 +133,13 @@ func New(cfg config.Config) *Engine {
 	if cfg.UserNS {
 		shift = cfg.UIDBase
 	}
-	return &Engine{
+	e := &Engine{
 		StateDir: st, LogDir: envOr("CLOFIX_LOG_DIR", "/var/log/clofix-filevps"), Cfg: cfg,
 		Images: image.New(filepath.Join(st, "images", "cache"), shift),
 		CG:     cgroups.New(), Network: network.New(), meta: map[string]*Meta{}, cpuSamples: map[string]cpuSample{}, netSamples: map[string]netSample{}, diskSamples: map[string]diskSample{}, serviceCPUSamples: map[string]serviceCPUSample{}, s3Mounts: map[string]*s3MountProcess{}, efsMounts: map[string]*s3MountProcess{},
 	}
+	e.VRE = vresource.New(st)
+	return e
 }
 
 func protectionEnabled(spec proto.InstanceSpec) bool {
@@ -239,6 +243,18 @@ func (e *Engine) Load() error {
 			}
 			e.meta[m.ID] = &m
 		}
+	}
+	if e.VRE != nil && e.VRE.Active() {
+		var seats []vresource.Seat
+		for _, m := range e.meta {
+			seats = append(seats, vresource.Seat{
+				InstanceID: m.ID,
+				RAMBytes:   uint64(m.Spec.RAMMB) << 20,
+				CPUCores:   m.Spec.CPU,
+				Stopped:    m.Desired == "stopped" || m.State == proto.StateStopped,
+			})
+		}
+		_ = e.VRE.RestoreFromInventory(seats)
 	}
 	return e.CG.Init()
 }
@@ -996,7 +1012,22 @@ func (e *Engine) Start(id string) error {
 		return fail(err)
 	}
 	mem := uint64(m.Spec.RAMMB) << 20
-	if err := e.CG.Create(id, cgroups.Limits{MemMax: mem, MemHigh: mem / 10 * 9, SwapMax: uint64(proto.SwapLimitMB(m.Spec)) << 20, CPUQuota: m.Spec.CPU, Pids: orDefault(m.Spec.Pids, 512)}); err != nil {
+	lim := cgroups.Limits{MemMax: mem, MemHigh: mem / 10 * 9, SwapMax: uint64(proto.SwapLimitMB(m.Spec)) << 20, CPUQuota: m.Spec.CPU, Pids: orDefault(m.Spec.Pids, 512)}
+	if e.VRE != nil && e.VRE.Active() {
+		vcfg := e.VRE.Config()
+		lim.OOMGroup = true
+		if vcfg.OptimizeCPU {
+			lim.CPUWeight = 100
+			if m.Spec.CPU >= 1 {
+				lim.CPUBurst = int64(m.Spec.CPU * 50000) // up to 50ms burst per core
+			}
+		}
+		_ = e.VRE.AllocateSeat(id, mem, m.Spec.CPU)
+		if vcfg.KeepSeatWhenStopped {
+			e.VRE.Pool().SetStopped(id, false)
+		}
+	}
+	if err := e.CG.Create(id, lim); err != nil {
 		return fail(err)
 	}
 	cgf, err := e.CG.Open(id)
@@ -1019,6 +1050,12 @@ func (e *Engine) Start(id string) error {
 		return fail(err)
 	}
 	args = append(args, "--meminfo-file", e.meminfoPath(id))
+	if e.VRE != nil && e.VRE.Active() {
+		if err := e.writeGuestCPUInfo(m); err != nil {
+			return fail(err)
+		}
+		args = append(args, "--cpuinfo-file", e.cpuinfoPath(id))
+	}
 	afterMount := userNSAfterMount()
 	if e.Cfg.UserNS && afterMount {
 		args = append(args, "--user-ns-host-uid", fmt.Sprint(e.guestOwner(m)))
@@ -1173,6 +1210,13 @@ func (e *Engine) Stop(id string) error {
 	m.Pid = 0
 	e.mu.Unlock()
 	e.setState(m, proto.StateStopped, "")
+	if e.VRE != nil && e.VRE.Active() {
+		if e.VRE.Config().KeepSeatWhenStopped {
+			e.VRE.Pool().SetStopped(id, true)
+		} else {
+			e.VRE.ReleaseSeat(id)
+		}
+	}
 	return nil
 }
 
@@ -1207,6 +1251,9 @@ func (e *Engine) Delete(id string) error {
 	e.mu.Lock()
 	delete(e.meta, id)
 	e.mu.Unlock()
+	if e.VRE != nil {
+		e.VRE.ReleaseSeat(id)
+	}
 	for _, eid := range efsIDs {
 		if !e.localEFSUsers(eid) {
 			e.stopEFSHost(eid)
@@ -1365,7 +1412,32 @@ func (e *Engine) UpdateResources(id string, requested proto.InstanceSpec) error 
 		m.Spec = previous
 		return fmt.Errorf("save VPS resource settings: %w", err)
 	}
+	if e.VRE != nil && e.VRE.Active() {
+		if err := e.VRE.AllocateSeat(id, uint64(m.Spec.RAMMB)<<20, m.Spec.CPU); err != nil {
+			m.Spec = previous
+			_ = e.save(m)
+			return err
+		}
+	}
 	if e.CG.Alive(id) {
+		mem := uint64(m.Spec.RAMMB) << 20
+		lim := cgroups.Limits{MemMax: mem, MemHigh: mem / 10 * 9, SwapMax: uint64(proto.SwapLimitMB(m.Spec)) << 20, CPUQuota: m.Spec.CPU, Pids: orDefault(m.Spec.Pids, 512)}
+		if e.VRE != nil && e.VRE.Active() {
+			vcfg := e.VRE.Config()
+			lim.OOMGroup = true
+			if vcfg.OptimizeCPU {
+				lim.CPUWeight = 100
+				if m.Spec.CPU >= 1 {
+					lim.CPUBurst = int64(m.Spec.CPU * 50000)
+				}
+			}
+			if err := e.CG.UpdateLive(id, lim); err != nil {
+				return err
+			}
+			_ = e.writeGuestMeminfo(m)
+			_ = e.writeGuestCPUInfo(m)
+			return nil
+		}
 		return e.Restart(id)
 	}
 	return nil

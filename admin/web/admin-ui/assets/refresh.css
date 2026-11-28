@@ -2781,6 +2781,12 @@ body[data-page="billing"] .smart-invoice-billto{
 body[data-page="billing"] .smart-invoice-billto strong{display:block;margin:2px 0 6px;font-size:15px}
 body[data-page="billing"] .smart-invoice-billto p{margin:0;color:var(--muted);font-size:12px;line-height:1.45}
 body[data-page="billing"] .smart-invoice-lines{padding:0 18px}
+body[data-page="billing"] .smart-invoice-lines table{white-space:normal}
+body[data-page="billing"] .smart-invoice-lines th:nth-child(2),
+body[data-page="billing"] .smart-invoice-lines td:nth-child(2){
+  max-width:16rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px
+}
+body[data-page="billing"] .smart-invoice-lines td:nth-child(1){max-width:18rem;overflow-wrap:anywhere}
 body[data-page="billing"] .smart-invoice-totals{
   margin:14px 18px 0;padding:14px 16px;border-radius:10px;
   border:1px solid color-mix(in srgb,var(--inst-cyan, #5cf2d6) 28%, var(--line));

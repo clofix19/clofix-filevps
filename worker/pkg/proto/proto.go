@@ -407,6 +407,8 @@ type HeartbeatResponse struct {
 	LogSources             []LogSourceSpec `json:"log_sources,omitempty"`
 	Firewalls              []FirewallSpec  `json:"firewalls,omitempty"`
 	EFSShares              []EFSShare      `json:"efs_shares,omitempty"`
+	// VRE is optional runtime config pushed when controller VRE gate is enabled.
+	VRE json.RawMessage `json:"vre,omitempty"`
 }
 
 type DNSHost struct {

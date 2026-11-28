@@ -226,6 +226,9 @@ func run() {
 	go eng.Reconcile()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if eng.VRE != nil {
+		eng.VRE.StartOptimizer(ctx)
+	}
 	var ag *agent.Agent
 	for {
 		cfg, _ = config.Load() // pick up enrollment done while we wait

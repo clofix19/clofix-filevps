@@ -116,7 +116,7 @@ func filterVolumes(items []store.Volume, allow map[string]bool, admin bool) []st
 
 func platformAdminResource(resource string) bool {
 	switch resource {
-	case "license", "pricing", "platform":
+	case "license", "pricing", "platform", "vre":
 		return true
 	default:
 		return false

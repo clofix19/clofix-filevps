@@ -49,6 +49,7 @@ var iamPermissionSet = map[string]bool{
 	"*": true, "read:*": true, "backups:read": true, "backups:manage": true, "platform:read": true, "platform:manage": true,
 	"applications:read": true, "applications:manage": true,
 	"instances:read": true, "instances:manage": true, "workers:read": true, "workers:manage": true,
+	"vre:read": true, "vre:manage": true,
 	"volumes:read": true, "volumes:manage": true, "storage:read": true, "storage:manage": true,
 	"security:read": true, "security:manage": true, "services:read": true, "services:manage": true,
 	"secrets:read": true, "secrets:manage": true,
@@ -109,6 +110,8 @@ func permissionResource(path string) string {
 		return "secrets"
 	case strings.HasPrefix(path, "/api/firewall"), strings.HasPrefix(path, "/api/security"), strings.HasPrefix(path, "/api/waf"), path == "/api/audit", strings.HasPrefix(path, "/api/audit/"):
 		return "security"
+	case strings.HasPrefix(path, "/api/vre"):
+		return "vre"
 	case strings.HasPrefix(path, "/api/monitoring"):
 		return "health-checks"
 	case strings.HasPrefix(path, "/api/metrics"):

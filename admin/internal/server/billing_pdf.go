@@ -319,9 +319,9 @@ func invoicePDF(inv billingInvoice, brand invoiceBrand, refunded int64) []byte {
 	body.WriteString(fmt.Sprintf("0.06 0.10 0.16 rg\n40 %.1f 532 24 re f\n", y-8))
 	body.WriteString(pdfText("F2", 8, 50, y, 1, 1, 1, "#"))
 	body.WriteString(pdfText("F2", 8, 68, y, 1, 1, 1, "DESCRIPTION"))
-	body.WriteString(pdfText("F2", 8, 278, y, 1, 1, 1, "RESOURCE"))
-	body.WriteString(pdfRight("F2", 8, 382, y, 1, 1, 1, "QTY"))
-	body.WriteString(pdfRight("F2", 8, 462, y, 1, 1, 1, "UNIT"))
+	body.WriteString(pdfText("F2", 8, 268, y, 1, 1, 1, "RESOURCE"))
+	body.WriteString(pdfRight("F2", 8, 400, y, 1, 1, 1, "QTY"))
+	body.WriteString(pdfRight("F2", 8, 475, y, 1, 1, 1, "UNIT"))
 	body.WriteString(pdfRight("F2", 8, 560, y, 1, 1, 1, "AMOUNT"))
 	y -= 28
 
@@ -336,8 +336,11 @@ func invoicePDF(inv billingInvoice, brand invoiceBrand, refunded int64) []byte {
 			UnitCents: inv.AmountCents, AmountCents: inv.AmountCents, USDCents: inv.USDCents, BDTCents: inv.BDTCents,
 		}}
 	}
-	if len(lines) > 10 {
-		lines = lines[:10]
+	const maxPDFLines = 24
+	omitted := 0
+	if len(lines) > maxPDFLines {
+		omitted = len(lines) - maxPDFLines
+		lines = lines[:maxPDFLines]
 	}
 	for i, line := range lines {
 		if i%2 == 1 {
@@ -347,7 +350,7 @@ func invoicePDF(inv billingInvoice, brand invoiceBrand, refunded int64) []byte {
 		if label == "" {
 			label = desc
 		}
-		wrapped := pdfWrap(label, 30)
+		wrapped := pdfWrap(label, 28)
 		body.WriteString(pdfText("F1", 9, 50, y, 0.08, 0.10, 0.14, fmt.Sprintf("%d", i+1)))
 		body.WriteString(pdfText("F1", 9, 68, y, 0.08, 0.10, 0.14, wrapped[0]))
 		resource := line.ResourceID
@@ -369,16 +372,28 @@ func invoicePDF(inv billingInvoice, brand invoiceBrand, refunded int64) []byte {
 		if unitPrice == 0 && qty > 0 {
 			unitPrice = line.AmountCents
 		}
-		body.WriteString(pdfText("F1", 8, 278, y, 0.08, 0.10, 0.14, resource))
-		body.WriteString(pdfRight("F1", 9, 382, y, 0.08, 0.10, 0.14, fmt.Sprintf("%.2g %s", qty, unitLabel)))
-		body.WriteString(pdfRight("F1", 9, 462, y, 0.08, 0.10, 0.14, pdfMoney(unitPrice, inv.Currency)))
+		// RESOURCE column runs 268→360; clip so it never paints over QTY.
+		body.WriteString(pdfText("F1", 8, 268, y, 0.08, 0.10, 0.14, pdfClip(resource, 16)))
+		body.WriteString(pdfRight("F1", 9, 400, y, 0.08, 0.10, 0.14, fmt.Sprintf("%.2g %s", qty, unitLabel)))
+		body.WriteString(pdfRight("F1", 9, 475, y, 0.08, 0.10, 0.14, pdfMoney(unitPrice, inv.Currency)))
 		body.WriteString(pdfRight("F1", 9, 560, y, 0.08, 0.10, 0.14, pdfMoney(line.AmountCents, inv.Currency)))
 		y -= 16
 		for _, extra := range wrapped[1:] {
+			if y < 160 {
+				break
+			}
 			body.WriteString(pdfText("F1", 8, 68, y, 0.40, 0.45, 0.50, extra))
 			y -= 12
 		}
 		y -= 6
+		if y < 160 {
+			omitted += len(lines) - i - 1
+			break
+		}
+	}
+	if omitted > 0 {
+		body.WriteString(pdfText("F1", 8, 68, y, 0.40, 0.45, 0.50, fmt.Sprintf("...and %d more line(s)", omitted)))
+		y -= 14
 	}
 
 	// Totals.
@@ -451,6 +466,14 @@ func pdfMoney(cents int64, currency string) string {
 		cents = -cents
 	}
 	return fmt.Sprintf("%s %s%d.%02d", currency, sign, cents/100, cents%100)
+}
+
+func pdfClip(v string, max int) string {
+	v = strings.TrimSpace(v)
+	if max < 4 || len(v) <= max {
+		return v
+	}
+	return strings.TrimSpace(v[:max-3]) + "..."
 }
 
 func pdfWrap(v string, width int) []string {

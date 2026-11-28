@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1566,19 +1567,131 @@ func (s *Server) cancelBillingSubscription(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, 200, sub)
 }
-func (s *Server) createBillingInvoice(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Owner          string `json:"owner"`
-		SubscriptionID string `json:"subscription_id"`
-		Description    string `json:"description"`
-		AmountCents    int64  `json:"amount_cents"`
-		ResourceID     string `json:"resource_id"`
-		Product        string `json:"product"`
-		FromDue        bool   `json:"from_due"`
+func decodeInvoiceCents(raw json.RawMessage) (int64, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, nil
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in) != nil {
+	var asInt int64
+	if err := json.Unmarshal(raw, &asInt); err == nil {
+		return asInt, nil
+	}
+	var asFloat float64
+	if err := json.Unmarshal(raw, &asFloat); err != nil {
+		return 0, err
+	}
+	if asFloat > float64(1<<62) || asFloat < -float64(1<<62) {
+		return 0, fmt.Errorf("amount out of range")
+	}
+	return int64(asFloat + 0.5), nil
+}
+
+func (s *Server) createBillingInvoice(w http.ResponseWriter, r *http.Request) {
+	var raw struct {
+		Owner          string          `json:"owner"`
+		SubscriptionID string          `json:"subscription_id"`
+		Description    string          `json:"description"`
+		AmountCents    json.RawMessage `json:"amount_cents"`
+		ResourceID     string          `json:"resource_id"`
+		Product        string          `json:"product"`
+		FromDue        bool            `json:"from_due"`
+		Items          []struct {
+			ResourceID   string          `json:"resource_id"`
+			ResourceName string          `json:"resource_name"`
+			Product      string          `json:"product"`
+			Description  string          `json:"description"`
+			AmountCents  json.RawMessage `json:"amount_cents"`
+			WorkerID     string          `json:"worker_id"`
+			WorkerName   string          `json:"worker_name"`
+			Lines        json.RawMessage `json:"lines"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&raw); err != nil {
 		fail(w, 400, "invalid invoice payload")
 		return
+	}
+	amount, err := decodeInvoiceCents(raw.AmountCents)
+	if err != nil {
+		fail(w, 400, "invalid invoice amount")
+		return
+	}
+	in := struct {
+		Owner          string
+		SubscriptionID string
+		Description    string
+		AmountCents    int64
+		ResourceID     string
+		Product        string
+		FromDue        bool
+		Items          []struct {
+			ResourceID   string
+			ResourceName string
+			Product      string
+			Description  string
+			AmountCents  int64
+			WorkerID     string
+			WorkerName   string
+			Lines        []billingInvoiceLine
+		}
+	}{
+		Owner: raw.Owner, SubscriptionID: raw.SubscriptionID, Description: raw.Description,
+		AmountCents: amount, ResourceID: raw.ResourceID, Product: raw.Product, FromDue: raw.FromDue,
+	}
+	for _, item := range raw.Items {
+		itemAmount, err := decodeInvoiceCents(item.AmountCents)
+		if err != nil {
+			fail(w, 400, "invalid item amount")
+			return
+		}
+		entry := struct {
+			ResourceID   string
+			ResourceName string
+			Product      string
+			Description  string
+			AmountCents  int64
+			WorkerID     string
+			WorkerName   string
+			Lines        []billingInvoiceLine
+		}{
+			ResourceID: item.ResourceID, ResourceName: item.ResourceName, Product: item.Product,
+			Description: item.Description, AmountCents: itemAmount, WorkerID: item.WorkerID, WorkerName: item.WorkerName,
+		}
+		if len(item.Lines) > 0 && string(item.Lines) != "null" {
+			var soft []struct {
+				Product      string          `json:"product"`
+				ResourceID   string          `json:"resource_id"`
+				ResourceName string          `json:"resource_name"`
+				WorkerID     string          `json:"worker_id"`
+				WorkerName   string          `json:"worker_name"`
+				UsageType    string          `json:"usage_type"`
+				Description  string          `json:"description"`
+				Quantity     float64         `json:"quantity"`
+				Unit         string          `json:"unit"`
+				UnitCents    json.RawMessage `json:"unit_cents"`
+				AmountCents  json.RawMessage `json:"amount_cents"`
+				USDCents     json.RawMessage `json:"usd_cents"`
+				BDTCents     json.RawMessage `json:"bdt_cents"`
+			}
+			if err := json.Unmarshal(item.Lines, &soft); err != nil {
+				fail(w, 400, "invalid invoice line items")
+				return
+			}
+			for _, line := range soft {
+				lc, err := decodeInvoiceCents(line.AmountCents)
+				if err != nil || lc <= 0 {
+					continue
+				}
+				uc, _ := decodeInvoiceCents(line.UnitCents)
+				usd, _ := decodeInvoiceCents(line.USDCents)
+				bdt, _ := decodeInvoiceCents(line.BDTCents)
+				entry.Lines = append(entry.Lines, billingInvoiceLine{
+					Product: line.Product, ResourceID: line.ResourceID, ResourceName: line.ResourceName,
+					WorkerID: line.WorkerID, WorkerName: line.WorkerName, UsageType: line.UsageType,
+					Description: line.Description, Quantity: line.Quantity, Unit: line.Unit,
+					UnitCents: uc, AmountCents: lc, USDCents: usd, BDTCents: bdt,
+				})
+			}
+		}
+		in.Items = append(in.Items, entry)
 	}
 	p := principalFrom(r)
 	if p.Kind != "admin" && p.Kind != "partner" {
@@ -1604,7 +1717,86 @@ func (s *Server) createBillingInvoice(w http.ResponseWriter, r *http.Request) {
 	plan := billingPlan{}
 	var dueLines []billingInvoiceLine
 	var dueKeys []string
-	if in.FromDue {
+	var itemLines []billingInvoiceLine
+	if len(in.Items) > 0 {
+		var total int64
+		for _, item := range in.Items {
+			amount := item.AmountCents
+			if amount <= 0 {
+				continue
+			}
+			if !moneyOK(amount) {
+				fail(w, 400, "invalid item amount")
+				return
+			}
+			rid := strings.TrimSpace(item.ResourceID)
+			if len(rid) > 80 {
+				rid = rid[:80]
+			}
+			product := strings.TrimSpace(item.Product)
+			desc := strings.TrimSpace(item.Description)
+			if desc == "" {
+				desc = strings.TrimSpace(item.ResourceName)
+			}
+			if desc == "" {
+				desc = rid
+			}
+			if desc == "" {
+				desc = "CloFix Cloud resource"
+			}
+			if len(desc) > 160 {
+				desc = desc[:160]
+			}
+			if len(item.Lines) > 0 {
+				for _, line := range item.Lines {
+					if line.AmountCents <= 0 {
+						continue
+					}
+					if line.ResourceID == "" {
+						line.ResourceID = rid
+					}
+					if line.ResourceName == "" {
+						line.ResourceName = item.ResourceName
+					}
+					if line.WorkerID == "" {
+						line.WorkerID = item.WorkerID
+					}
+					if line.WorkerName == "" {
+						line.WorkerName = item.WorkerName
+					}
+					if line.Product == "" {
+						line.Product = product
+					}
+					usd, bdt := convertUSDAndBDT(line.AmountCents, currency, billingFX(d.Currency))
+					line.USDCents, line.BDTCents = usd, bdt
+					itemLines = append(itemLines, line)
+					total += line.AmountCents
+				}
+				continue
+			}
+			line := pricedInvoiceLine(product, rid, "monthly", desc, "month", 1, amount, currency, billingFX(d.Currency))
+			line.ResourceName, line.WorkerID, line.WorkerName = item.ResourceName, item.WorkerID, item.WorkerName
+			itemLines = append(itemLines, line)
+			total += amount
+		}
+		if total <= 0 || len(itemLines) == 0 {
+			fail(w, 400, "select at least one billable resource")
+			return
+		}
+		in.AmountCents = total
+		if in.Description == "" {
+			if len(itemLines) == 1 {
+				in.Description = itemLines[0].Description
+			} else {
+				in.Description = fmt.Sprintf("%d live resources", len(in.Items))
+			}
+		}
+		if in.ResourceID == "" && len(in.Items) == 1 {
+			in.ResourceID = strings.TrimSpace(in.Items[0].ResourceID)
+			in.Product = strings.TrimSpace(in.Items[0].Product)
+		}
+		sub.ResourceID, sub.Product = in.ResourceID, in.Product
+	} else if in.FromDue {
 		if in.Owner == "" {
 			fail(w, 400, "select a client account to invoice due usage")
 			return
@@ -1656,6 +1848,8 @@ func (s *Server) createBillingInvoice(w http.ResponseWriter, r *http.Request) {
 	lines := buildInvoiceLines(sub, plan, d.Resources, in.AmountCents, in.Description, currency, rate)
 	if in.FromDue {
 		lines = dueLines
+	} else if len(itemLines) > 0 {
+		lines = itemLines
 	}
 	inv := billingInvoice{
 		ID: "inv-" + randHex(8), Owner: in.Owner, SubscriptionID: in.SubscriptionID, ResourceID: sub.ResourceID, Product: sub.Product,
@@ -1672,7 +1866,7 @@ func (s *Server) createBillingInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditAccount(r, inv.Owner, "billing.invoice.create", inv.ID, inv.Status, map[string]any{
-		"owner": inv.Owner, "amount_cents": inv.AmountCents, "currency": inv.Currency, "description": inv.Description,
+		"owner": inv.Owner, "amount_cents": inv.AmountCents, "currency": inv.Currency, "description": inv.Description, "items": len(in.Items),
 	})
 	writeJSON(w, 200, map[string]any{"invoice": inv, "note": "Draft invoices are bookkeeping only until a manual payment is recorded."})
 }

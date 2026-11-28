@@ -62,6 +62,26 @@ type Capacity struct {
 	// UserNS reports whether this worker creates guests with user namespaces.
 	// False is a lab/dev posture (Compose) and lowers the Security Center score.
 	UserNS bool `json:"user_ns"`
+	// VRE fields are populated when CLOFIX_VRE_ENABLED is true on the worker.
+	VREEnabled     bool    `json:"vre_enabled,omitempty"`
+	VREVirtualRAM  uint64  `json:"vre_virtual_ram,omitempty"`
+	VREVirtualCPU  float64 `json:"vre_virtual_cpu,omitempty"`
+	VREAllocRAM    uint64  `json:"vre_alloc_ram,omitempty"`
+	VREAllocCPU    float64 `json:"vre_alloc_cpu,omitempty"`
+	// VREActualRAM is sum of guest cgroup memory.current (physical consumption).
+	VREActualRAM     uint64 `json:"vre_actual_ram,omitempty"`
+	VREReclaimableRAM uint64 `json:"vre_reclaimable_ram,omitempty"`
+	// Optimization engine telemetry (informational).
+	VREOptStatus       string  `json:"vre_opt_status,omitempty"`
+	VREOptMode         string  `json:"vre_opt_mode,omitempty"`
+	VREOptSuccess      int64   `json:"vre_opt_success,omitempty"`
+	VREOptFailed       int64   `json:"vre_opt_failed,omitempty"`
+	VREOptSkipped      int64   `json:"vre_opt_skipped,omitempty"`
+	VREReclaimedBytes  uint64  `json:"vre_reclaimed_bytes,omitempty"`
+	VREZRAMSaved       uint64  `json:"vre_zram_saved,omitempty"`
+	VREOptOverheadMs   float64 `json:"vre_opt_overhead_ms,omitempty"`
+	VRELastOptUnix     int64   `json:"vre_last_opt_unix,omitempty"`
+	VREOptEngineRSS    uint64  `json:"vre_opt_engine_rss,omitempty"`
 }
 
 // GPUDevice is inventory only. Placement and guest assignment are not implemented.
@@ -108,6 +128,8 @@ type Config struct {
 	MaxPSIMem        float64 // workers above this memory PSI are excluded
 	MaxHeartbeatAge  time.Duration
 	MinScore         float64 // queue instead of placing below this score
+	// VREMode admits against virtual pools + PSI instead of full MemAvailable reserve.
+	VREMode bool
 }
 
 func DefaultConfig() Config {
@@ -171,10 +193,34 @@ func reject(c Candidate, r Request, cfg Config, now time.Time) string {
 		return "stale heartbeat"
 	case cp.PSIMemSome10 > cfg.MaxPSIMem:
 		return fmt.Sprintf("memory pressure %.1f%% > %.1f%%", cp.PSIMemSome10, cfg.MaxPSIMem)
-	case float64(cp.RAMCommitted+r.RAM) > float64(usableRAM(cp))*cfg.MaxRAMCommit:
-		return "RAM commit limit"
-	case r.RAM > cp.MemAvailable:
-		return "insufficient MemAvailable"
+	}
+	if cfg.VREMode && cp.VREEnabled {
+		if cp.VREAllocRAM+r.RAM > cp.VREVirtualRAM {
+			return "VRE vRAM pool exhausted"
+		}
+		if cp.VREAllocCPU+r.CPU > cp.VREVirtualCPU {
+			return "VRE vCPU pool exhausted"
+		}
+		// Keep a soft physical headroom: request must fit in MemAvailable + modest slack for cold pages.
+		// Do not require full RAM as MemAvailable (classic path).
+		minHeadroom := r.RAM / 4
+		if minHeadroom < 64<<20 {
+			minHeadroom = 64 << 20
+		}
+		if cp.MemAvailable < minHeadroom {
+			return "insufficient MemAvailable headroom for VRE"
+		}
+	} else {
+		switch {
+		case float64(cp.RAMCommitted+r.RAM) > float64(usableRAM(cp))*cfg.MaxRAMCommit:
+			return "RAM commit limit"
+		case r.RAM > cp.MemAvailable:
+			return "insufficient MemAvailable"
+		case cp.CPUAllocated+r.CPU > cp.CPUCores*cfg.MaxCPUOvercommit:
+			return "CPU allocation limit"
+		}
+	}
+	switch {
 	case cp.SwapCommitted > cp.SwapTotal || r.Swap > cp.SwapTotal-cp.SwapCommitted:
 		return "insufficient swap capacity"
 	case r.Swap > cp.SwapFree:
@@ -183,8 +229,6 @@ func reject(c Candidate, r Request, cfg Config, now time.Time) string {
 		return "insufficient free disk"
 	case float64(cp.DiskCommitted+r.Disk) > float64(cp.DiskTotal)*cfg.MaxDiskCommit:
 		return "disk commit limit"
-	case cp.CPUAllocated+r.CPU > cp.CPUCores*cfg.MaxCPUOvercommit:
-		return "CPU allocation limit"
 	}
 	return ""
 }

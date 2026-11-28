@@ -31,6 +31,7 @@ import (
 	"github.com/clofix/filevps/worker/internal/engine/lifecycle"
 	"github.com/clofix/filevps/worker/internal/s3pool"
 	"github.com/clofix/filevps/worker/internal/sshgateway"
+	"github.com/clofix/filevps/worker/internal/vresource"
 	"github.com/clofix/filevps/worker/pkg/proto"
 	"github.com/clofix/filevps/worker/pkg/scheduler"
 )
@@ -193,6 +194,33 @@ func (a *Agent) capacity() scheduler.Capacity {
 	if pool := a.S3Pool.Capacity(); pool.S3Node {
 		cp.S3Node, cp.S3DiskTotal, cp.S3DiskFree = pool.S3Node, pool.S3DiskTotal, pool.S3DiskFree
 	}
+	if a.Engine != nil && a.Engine.VRE != nil && a.Engine.VRE.Active() {
+		// Refresh cgroup actuals before snapshot so the dashboard shows live consumption.
+		a.Engine.VRE.RefreshStats()
+		snap := a.Engine.VRE.Pool().Snapshot()
+		cp.VREEnabled = true
+		cp.VREVirtualRAM = snap.VirtualRAM
+		cp.VREVirtualCPU = snap.VirtualCPU
+		cp.VREAllocRAM = snap.AllocatedRAM
+		cp.VREAllocCPU = snap.AllocatedCPU
+		cp.VREActualRAM = snap.ActualRAM
+		cp.VREReclaimableRAM = snap.ReclaimableRAM
+		if opt := a.Engine.VRE.Optimizer(); opt != nil {
+			st := opt.Status()
+			cp.VREOptStatus = st.Status
+			cp.VREOptMode = st.Mode
+			cp.VREOptSuccess = st.Success
+			cp.VREOptFailed = st.Failed
+			cp.VREOptSkipped = st.Skipped
+			cp.VREReclaimedBytes = st.ReclaimedBytes
+			cp.VREZRAMSaved = st.EffectiveZRAMSaved
+			cp.VREOptOverheadMs = st.OverheadMs
+			cp.VREOptEngineRSS = st.EngineRSSBytes
+			if !st.LastRun.IsZero() {
+				cp.VRELastOptUnix = st.LastRun.Unix()
+			}
+		}
+	}
 	return cp
 }
 
@@ -293,6 +321,13 @@ func (a *Agent) beat(ctx context.Context) error {
 	a.setLogSources(hr.LogSources)
 	a.Engine.ApplyFirewalls(hr.Firewalls)
 	a.Engine.ApplyEFSShares(hr.EFSShares)
+	if len(hr.VRE) > 0 && a.Engine != nil && a.Engine.VRE != nil && vresource.Enabled() {
+		if cfg, err := vresource.ParseConfigJSON(hr.VRE); err == nil {
+			if err := a.Engine.VRE.ApplyConfig(cfg); err != nil {
+				log.Printf("vre apply config: %v", err)
+			}
+		}
+	}
 	if hr.S3MasterAddress != "" && a.Cfg.S3MasterAddress == "" {
 		a.Cfg.S3MasterAddress = hr.S3MasterAddress
 		if a.Cfg.S3DataDir == "" {
@@ -563,10 +598,18 @@ func (a *Agent) admit(op proto.Operation) error {
 		return nil
 	}
 	cp := a.capacity()
+	cfg := scheduler.DefaultConfig()
+	if a.Engine != nil && a.Engine.VRE != nil && a.Engine.VRE.Active() {
+		cfg.VREMode = true
+		cfg.MaxPSIMem = a.Engine.VRE.Config().MaxPSIMem
+		if err := a.Engine.VRE.CanAdmit(op.InstanceID, uint64(op.Spec.RAMMB)<<20, op.Spec.CPU); err != nil {
+			return fmt.Errorf("worker VRE admission: %w", err)
+		}
+	}
 	// the controller already reserved this request in its view; our own numbers do not yet include it
 	_, err := scheduler.Place([]scheduler.Candidate{{ID: "self", Active: true, LastHeartbeat: time.Now(), Capacity: cp}},
 		scheduler.Request{RAM: uint64(op.Spec.RAMMB) << 20, Swap: uint64(proto.SwapLimitMB(*op.Spec)) << 20, Disk: uint64(op.Spec.DiskMB) << 20, CPU: op.Spec.CPU},
-		scheduler.DefaultConfig(), time.Now())
+		cfg, time.Now())
 	if errors.Is(err, scheduler.ErrNoCapacity) {
 		return errors.New("worker admission check failed: insufficient safe capacity")
 	}

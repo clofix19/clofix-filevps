@@ -4,7 +4,7 @@ const defaultUISettings={image:'ubuntu',version:'24.04',ram:512,cpu:1,disk:4096,
 let iamUsers=[],iamGroups=[],iamPolicies=[],iamPermissions=[],iamPermissionDetails={},iamEditingUser='',iamEditingGroup='',iamEditingPolicy='';
 function roleLabel(me){if(!me)return '-';if(me.kind==='admin')return 'Admin · CloFix owner';if(me.kind==='partner')return 'Partner';if(me.kind==='root')return 'Root · account owner';return me.role||'IAM user';}
 function applyAccountMenu(me){const email=$('account-email'),role=$('account-role'),acc=$('account-id'),uid=$('account-user-id'),bar=$('console-account-id');if(email)email.textContent=me.email||me.username||'Signed in';if(role)role.textContent=roleLabel(me);if(acc)acc.textContent=me.account_id||'-';if(uid)uid.textContent=me.id||'-';if(bar){bar.textContent=me.account_id||'-';bar.title='Account ID (shared by Root and IAM users of this account). User ID: '+(me.id||'-');}document.body.dataset.kind=me.kind||'';}
-function applyRoleNav(me){const kind=me.kind||'';const hideWorkers=kind==='partner';const hideUsers=kind!=='admin'&&kind!=='partner';const hideIAM=kind==='partner';const hidePricing=kind!=='admin';const hideWorkerAdmin=kind!=='admin';document.querySelectorAll('[href="/workers"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideWorkers));document.querySelectorAll('[href="/users"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideUsers));document.querySelectorAll('[href="/iam"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideIAM));document.querySelectorAll('[href="#settings-pricing"],[href="#settings-resource-pricing"],[href="#settings-discounts"],[href="#settings-gateway"],[href="#settings-currency"],[href="#settings-nlb"],[href="#settings-license"]').forEach(el=>el.classList.toggle('role-nav-hidden',hidePricing));document.querySelectorAll('#settings-pricing,#settings-resource-pricing,#settings-discounts,#settings-gateway,#settings-currency,#settings-nlb,#settings-license').forEach(el=>el.classList.toggle('role-nav-hidden',hidePricing));document.querySelectorAll('#mktok,[href="#workers-enroll"],#workers-enroll,[href="/firewall#firewall-workers"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideWorkerAdmin));const warn=$('license-warning');if(warn&&hidePricing)warn.hidden=true;if(typeof window.applySettingsNav==='function')window.applySettingsNav();}
+function applyRoleNav(me){const kind=me.kind||'';const hideWorkers=kind==='partner';const hideUsers=kind!=='admin'&&kind!=='partner';const hideIAM=kind==='partner';const hidePricing=kind!=='admin';const hideWorkerAdmin=kind!=='admin';const hideVRE=kind!=='admin';document.querySelectorAll('[href="/workers"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideWorkers));document.querySelectorAll('[href="/users"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideUsers));document.querySelectorAll('[href="/iam"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideIAM));document.querySelectorAll('[href="/vre"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideVRE));document.querySelectorAll('[href="#settings-pricing"],[href="#settings-resource-pricing"],[href="#settings-discounts"],[href="#settings-gateway"],[href="#settings-currency"],[href="#settings-nlb"],[href="#settings-license"]').forEach(el=>el.classList.toggle('role-nav-hidden',hidePricing));document.querySelectorAll('#settings-pricing,#settings-resource-pricing,#settings-discounts,#settings-gateway,#settings-currency,#settings-nlb,#settings-license').forEach(el=>el.classList.toggle('role-nav-hidden',hidePricing));document.querySelectorAll('#mktok,[href="#workers-enroll"],#workers-enroll,[href="/firewall#firewall-workers"]').forEach(el=>el.classList.toggle('role-nav-hidden',hideWorkerAdmin));const warn=$('license-warning');if(warn&&hidePricing)warn.hidden=true;if(typeof window.applySettingsNav==='function')window.applySettingsNav();}
 async function ensureSession(){if(cfMe){T='session';return cfMe;}const r=await fetch('/api/auth/me',{credentials:'include',cache:'no-store'});if(r.status===401){location.assign('/login');throw new Error('Please sign in.');}const me=await r.json();cfMe=me;window.cfMe=me;T='session';applyAccountMenu(me);applyRoleNav(me);return me;}
 async function api(method,path,body){const r=await fetch(path,{method,cache:'no-store',credentials:'include',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const ct=r.headers.get('content-type')||'';let j={};if(ct.includes('json'))j=await r.json().catch(()=>({}));else{const raw=await r.text();if(raw.trim().startsWith('<!doctype')||raw.trim().startsWith('<html'))throw new Error('This controller does not have the requested API route. Rebuild and restart the admin container, then reload the page.');}if(r.status===401){location.assign('/login');throw Object.assign(new Error('Please sign in.'),{data:j});}if(!r.ok)throw Object.assign(new Error(j.error||r.status),{data:j});return j;}
 async function apiRaw(method,path,body,contentType='application/octet-stream'){const r=await fetch(path,{method,cache:'no-store',credentials:'include',headers:{'Content-Type':contentType},body});if(r.status===401){location.assign('/login');throw new Error('Please sign in.');}if(!r.ok){let j={};try{j=await r.json();}catch(e){}throw new Error(j.error||r.status);}return r;}
@@ -1163,7 +1163,7 @@ window.mergeMetricsPoints=mergeMetricsPoints;
 window.loadServerMetricsHistory=loadServerMetricsHistory;
 window.chartTimeLabel=chartTimeLabel;
 const TOPBAR_SECTIONS={
- compute:[['FileVPS','/instances'],['Library','/services'],['Jobs','/applications'],['Docker','/docker'],['CKS','/kubernetes'],['Redis Cluster','/redis-services']],
+ compute:[['FileVPS','/instances'],['Library','/services'],['Jobs','/applications'],['Docker','/docker'],['CKS','/kubernetes'],['Redis Cluster','/redis-services'],['VRE','/vre']],
  storage:[['Volumes','/volumes'],['S3','/storage'],['Backups','/backups'],['Databases','/databases'],['EFS','/efs']],
  networking:[['LBs','/load-balancers'],['VPC','/vpc'],['DNS','/dns'],['Health','/health-checks'],['Firewall','/firewall']],
  security:[['Security','/security'],['WAF','/waf'],['IAM','/iam'],['Audit Trail','/audit'],['Secrets','/secrets'],['Users','/users']],
@@ -1171,13 +1171,35 @@ const TOPBAR_SECTIONS={
  account:[['Profile','/profile'],['Settings','/settings']]
 };
 const TOPBAR_PAGE_SECTION={
- home:'compute',instances:'compute',details:'compute',services:'compute',applications:'compute',docker:'compute',kubernetes:'compute','redis-services':'compute',
+ home:'compute',instances:'compute',details:'compute',services:'compute',applications:'compute',docker:'compute',kubernetes:'compute','redis-services':'compute',vre:'compute',
  volumes:'storage',storage:'storage',backups:'storage',databases:'storage',efs:'storage',
  'load-balancers':'networking',vpc:'networking',dns:'networking','health-checks':'networking',firewall:'networking',
  security:'security',waf:'security','waf-binding':'security',iam:'security',audit:'security',secrets:'security',users:'security',
  workers:'platform',settings:'platform',billing:'platform',logs:'platform',profile:'account'
 };
 const TOPBAR_FACT_LINKS={failed:'/instances',unprotected:'/security',workers:'/workers',active:'/workers',VPS:'/instances',running:'/instances'};
+
+async function filterVREMenus(){
+ const kind=(cfMe&&cfMe.kind)||(window.cfMe&&window.cfMe.kind)||''; // admin-only feature (not root / IAM)
+ if(kind&&kind!=='admin'){
+  window.CLOFIX_VRE_ENABLED=false;
+  TOPBAR_SECTIONS.compute=TOPBAR_SECTIONS.compute.filter(([l,h])=>h!=='/vre');
+  if(typeof catalogFilterVRE==='function')catalogFilterVRE();
+  if(page==='vre')location.assign('/');
+  return;
+ }
+ try{
+  const g=await api('GET','/api/vre/gate');
+  window.CLOFIX_VRE_ENABLED=!!(g&&g.enabled);
+ }catch(_){ window.CLOFIX_VRE_ENABLED=false; }
+ if(!window.CLOFIX_VRE_ENABLED){
+  TOPBAR_SECTIONS.compute=TOPBAR_SECTIONS.compute.filter(([l,h])=>h!=='/vre');
+  if(typeof catalogFilterVRE==='function')catalogFilterVRE();
+  if(page==='vre')location.assign('/');
+ }
+}
+if(typeof api==='function'){filterVREMenus().then(()=>{try{fillTopbarJump();}catch(_){}});}
+
 function topbarRelativeSync(at){
  if(!at)return 'Ready';
  const sec=Math.max(0,Math.floor((Date.now()-at)/1000));

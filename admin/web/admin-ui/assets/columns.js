@@ -72,7 +72,16 @@
       const actionable = Array.from(table.rows).some(row => !isHeader(row) && rowButtons(row).length);
       if (!actionable) return;
       Array.from(table.rows).forEach(row => {
-        if (row.cells[0]?.classList.contains('table-select')) return;
+        if (row.cells[0]?.classList.contains('table-select')) {
+          // Backfill checkbox on body rows that previously had an empty select cell.
+          if (!isHeader(row) && !row.cells[0].querySelector('input')) {
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.setAttribute('aria-label', 'Select row');
+            row.cells[0].append(box);
+          }
+          return;
+        }
         const cell = document.createElement(isHeader(row) ? 'th' : 'td');
         cell.className = 'table-select';
         if (isHeader(row)) {
@@ -80,7 +89,9 @@
           all.type = 'checkbox';
           all.setAttribute('aria-label', 'Select all rows');
           cell.append(all);
-        } else if (rowButtons(row).length) {
+        } else {
+          // Always allow selecting every visible data row so "Select all" covers the full list
+          // (bulk actions still only run on rows that expose the matching button).
           const box = document.createElement('input');
           box.type = 'checkbox';
           box.setAttribute('aria-label', 'Select row');

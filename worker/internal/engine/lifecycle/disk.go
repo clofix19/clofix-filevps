@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/clofix/filevps/worker/internal/vresource"
 	"github.com/clofix/filevps/worker/pkg/proto"
 )
 
@@ -119,6 +120,10 @@ func (e *Engine) meminfoPath(id string) string {
 	return filepath.Join(e.idir(id), "proc-meminfo")
 }
 
+func (e *Engine) cpuinfoPath(id string) string {
+	return filepath.Join(e.idir(id), "proc-cpuinfo")
+}
+
 // ensureDiskQuota puts overlay upper/work on a loop+ext4 image sized to disk_mb
 // so guest df / shows the limit and writes past it return ENOSPC.
 // Existing guests keep their current upper until the next start, then migrate.
@@ -208,13 +213,15 @@ func migrateLegacyUpper(legacy, dest string) error {
 }
 
 func (e *Engine) writeGuestMeminfo(m *Meta) error {
-	kb := m.Spec.RAMMB << 10
-	if kb <= 0 {
-		kb = 256 << 10
+	actual := uint64(0)
+	if e.CG != nil {
+		actual = e.CG.MemoryCurrent(m.ID)
 	}
-	swapKB := proto.SwapLimitMB(m.Spec) << 10
-	body := fmt.Sprintf("MemTotal:       %d kB\nMemFree:        %d kB\nMemAvailable:   %d kB\nBuffers:              0 kB\nCached:               0 kB\nSwapCached:           0 kB\nSwapTotal:      %d kB\nSwapFree:       %d kB\n", kb, kb, kb, swapKB, swapKB)
-	return os.WriteFile(e.meminfoPath(m.ID), []byte(body), 0o644)
+	return vresource.WriteGuestMeminfo(e.meminfoPath(m.ID), m.Spec.RAMMB, proto.SwapLimitMB(m.Spec), actual)
+}
+
+func (e *Engine) writeGuestCPUInfo(m *Meta) error {
+	return vresource.WriteGuestCPUInfo(e.cpuinfoPath(m.ID), m.Spec.CPU)
 }
 
 func backingLoop(mnt string) string {

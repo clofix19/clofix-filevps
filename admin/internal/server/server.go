@@ -85,6 +85,7 @@ type Server struct {
 	platform        *platformStore
 	images          *imageCatalog
 	s3Pool          *s3PoolSettings
+	vre             *vreStore
 	mfaMu           sync.Mutex
 	mfaPending      map[string]mfaChallenge
 	SSHSecure        *sshsecure.Service
@@ -102,10 +103,11 @@ func New(s store.Store, ca *pki.CA, adminToken, uiDir string) *Server {
 	if dataDir == "" {
 		dataDir = "/var/lib/clofix-controller"
 	}
-	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir)}
+	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir), vre: loadVRE(dataDir)}
 	server.initDatabases(dataDir)
 	server.initKubernetes(dataDir)
 	server.initDocker(dataDir)
+	server.syncSchedFromVRE()
 	return server
 }
 
@@ -141,6 +143,7 @@ func (s *Server) AdminHandler() http.Handler {
 	s.logRoutes(mux)
 	s.firewallRoutes(mux)
 	s.wafRoutes(mux)
+	s.vreRoutes(mux)
 	s.securityRoutes(mux)
 	s.secretsRoutes(mux)
 	s.efsRoutes(mux)
@@ -486,8 +489,14 @@ func (s *Server) uiHandler() http.Handler {
 		}
 		page, title, instanceID, isPage := uiPage(cleanURL)
 		if isPage {
-			if _, ok := s.authenticate(r); !ok {
+			p, ok := s.authenticate(r)
+			if !ok {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+			// VRE is CloFix platform-admin only (not account root or IAM users).
+			if page == "vre" && p.Kind != "admin" {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
 				return
 			}
 			t, err := template.ParseFiles(filepath.Join(s.UIDir, "layout.html"), filepath.Join(s.UIDir, "pages", page+".html"))
@@ -567,6 +576,11 @@ func uiPage(route string) (page, title, instanceID string, ok bool) {
 		return "firewall", "Firewall", "", true
 	case "/waf":
 		return "waf", "WAF", "", true
+	case "/vre":
+		if !vreBuildEnabled() {
+			return "", "", "", false
+		}
+		return "vre", "Virtual Resource Engine", "", true
 	case "/efs":
 		return "efs", "EFS", "", true
 	case "/redis-services":
@@ -3392,5 +3406,5 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	dockerOps, dockerAck := s.dockerHeartbeat(id, hb.DockerResults, hb.DockerStatus)
 	ops = append(ops, dockerOps...)
 	s.recordAllMetricsSnapshots()
-	writeJSON(w, 200, proto.HeartbeatResponse{Operations: ops, DatabaseAcknowledged: acknowledged, KubernetesAcknowledged: kubeAck, DockerAcknowledged: dockerAck, S3MasterAddress: s.S3MasterAddress, DNSHosts: s.dnsHostEntries(), LogSources: s.logSourcesForWorker(id), Firewalls: s.firewallsForWorker(id), EFSShares: s.efsSharesForWorker(id)})
+	writeJSON(w, 200, proto.HeartbeatResponse{Operations: ops, DatabaseAcknowledged: acknowledged, KubernetesAcknowledged: kubeAck, DockerAcknowledged: dockerAck, S3MasterAddress: s.S3MasterAddress, DNSHosts: s.dnsHostEntries(), LogSources: s.logSourcesForWorker(id), Firewalls: s.firewallsForWorker(id), EFSShares: s.efsSharesForWorker(id), VRE: s.vreConfigForWorker()})
 }

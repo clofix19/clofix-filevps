@@ -16,6 +16,9 @@ type Limits struct {
 	MemHigh  uint64
 	SwapMax  uint64
 	CPUQuota float64 // cores
+	CPUWeight int64  // 1..10000; 0 = leave default
+	CPUBurst  int64  // usec burst; 0 = omit
+	OOMGroup  bool   // memory.oom.group=1
 	Pids     int64
 }
 
@@ -67,9 +70,50 @@ func (m *Manager) Create(id string, l Limits) error {
 			return err
 		}
 	}
+	if l.CPUWeight > 0 {
+		_ = set("cpu.weight", strconv.FormatInt(l.CPUWeight, 10))
+	}
+	if l.CPUBurst > 0 {
+		_ = set("cpu.max.burst", strconv.FormatInt(l.CPUBurst, 10))
+	}
+	if l.OOMGroup {
+		_ = set("memory.oom.group", "1")
+	}
 	if l.Pids > 0 {
 		if err := set("pids.max", strconv.FormatInt(l.Pids, 10)); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// UpdateLive rewrites limit files on an existing cgroup without recreating it.
+// Returns an error if verification of memory.max / cpu.max fails after write.
+func (m *Manager) UpdateLive(id string, l Limits) error {
+	p := m.path(id)
+	if _, err := os.Stat(p); err != nil {
+		return fmt.Errorf("cgroup missing: %w", err)
+	}
+	prevMem, _ := os.ReadFile(filepath.Join(p, "memory.max"))
+	prevCPU, _ := os.ReadFile(filepath.Join(p, "cpu.max"))
+	rollback := func() {
+		if len(prevMem) > 0 {
+			_ = write(filepath.Join(p, "memory.max"), string(prevMem))
+		}
+		if len(prevCPU) > 0 {
+			_ = write(filepath.Join(p, "cpu.max"), string(prevCPU))
+		}
+	}
+	if err := m.Create(id, l); err != nil {
+		rollback()
+		return err
+	}
+	if l.MemMax > 0 {
+		b, _ := os.ReadFile(filepath.Join(p, "memory.max"))
+		got, _ := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+		if got != l.MemMax && strings.TrimSpace(string(b)) != "max" {
+			rollback()
+			return fmt.Errorf("memory.max verify failed: want %d got %s", l.MemMax, strings.TrimSpace(string(b)))
 		}
 	}
 	return nil

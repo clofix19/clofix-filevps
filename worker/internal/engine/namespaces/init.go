@@ -34,6 +34,7 @@ func RunInit(args []string) error {
 	type bindMount struct{ source, target string }
 	var binds []bindMount
 	meminfo := ""
+	cpuinfo := ""
 	userNSHostUID := 0
 	for argStart < len(args) && args[argStart] != "--" {
 		switch args[argStart] {
@@ -58,6 +59,12 @@ func RunInit(args []string) error {
 				return errors.New("--meminfo-file requires a path")
 			}
 			meminfo = args[argStart+1]
+			argStart += 2
+		case "--cpuinfo-file":
+			if argStart+1 >= len(args) {
+				return errors.New("--cpuinfo-file requires a path")
+			}
+			cpuinfo = args[argStart+1]
 			argStart += 2
 		case "--bind-mount":
 			if argStart+2 >= len(args) {
@@ -101,6 +108,12 @@ func RunInit(args []string) error {
 		target := filepath.Join(root, "proc", "meminfo")
 		if err := syscall.Mount(meminfo, target, "", syscall.MS_BIND, ""); err != nil {
 			return fmt.Errorf("bind /proc/meminfo: %w", err)
+		}
+	}
+	if cpuinfo != "" {
+		target := filepath.Join(root, "proc", "cpuinfo")
+		if err := syscall.Mount(cpuinfo, target, "", syscall.MS_BIND, ""); err != nil {
+			return fmt.Errorf("bind /proc/cpuinfo: %w", err)
 		}
 	}
 	if kmsg := filepath.Join(root, "proc", "kmsg"); fileExists(kmsg) {

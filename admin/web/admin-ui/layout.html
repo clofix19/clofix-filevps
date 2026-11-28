@@ -60,7 +60,7 @@
           <button type="button" class="detail-back topbar-back" id="topbar-back" data-cf-back="1" hidden>← Back</button>
           <nav class="cloud-crumb" aria-label="Breadcrumb">
             <a href="/">CloFix Cloud</a>
-            {{if or (eq .Page "instances") (eq .Page "details") (eq .Page "services") (eq .Page "applications") (eq .Page "docker") (eq .Page "kubernetes") (eq .Page "redis-services")}}<span aria-hidden="true">/</span><span>Compute</span>{{end}}
+            {{if or (eq .Page "instances") (eq .Page "details") (eq .Page "services") (eq .Page "applications") (eq .Page "docker") (eq .Page "kubernetes") (eq .Page "redis-services") (eq .Page "vre")}}<span aria-hidden="true">/</span><span>Compute</span>{{end}}
             {{if or (eq .Page "volumes") (eq .Page "storage") (eq .Page "backups") (eq .Page "databases") (eq .Page "efs")}}<span aria-hidden="true">/</span><span>Storage</span>{{end}}
             {{if or (eq .Page "load-balancers") (eq .Page "vpc") (eq .Page "dns") (eq .Page "health-checks") (eq .Page "firewall")}}<span aria-hidden="true">/</span><span>Networking</span>{{end}}
             {{if or (eq .Page "security") (eq .Page "waf") (eq .Page "waf-binding") (eq .Page "iam") (eq .Page "audit") (eq .Page "secrets") (eq .Page "users")}}<span aria-hidden="true">/</span><span>Security</span>{{end}}
@@ -113,7 +113,7 @@
   <script src="/assets/ui-modal.js?v=20261118-prompt2" defer></script>
   <script src="/assets/vendor/xterm/xterm.js?v=5.5.0" defer></script>
   <script src="/assets/vendor/xterm/addon-fit.js?v=0.10.0" defer></script>
-  <script src="/assets/app.js?v=20261127-fast1" defer></script>
+  <script src="/assets/app.js?v=20261128-vre-admin1" defer></script>
   <script src="/assets/vps-terminal.js?v=20261127-fe4" defer></script>
   <script src="/assets/vps-files.js?v=20261127-dnd1" defer></script>
   <script src="/assets/ssh-secure.js?v=20261126-otp-expired" defer></script>
@@ -140,12 +140,13 @@
   <script src="/assets/vpc.js?v=3" defer></script>
   <script src="/assets/firewall.js?v=20261104-fw-layout" defer></script>
   <script src="/assets/waf.js?v=20261118-waf-insights" defer></script>
+  <script src="/assets/vre.js?v=20261128-vre8" defer></script>
   <script src="/assets/security.js?v=20261104-web-block-langs" defer></script>
   <script src="/assets/audit.js?v=20261119-page100" defer></script>
   <script src="/assets/secrets.js?v=20261119-secrets2" defer></script>
   <script src="/assets/efs.js?v=20261118-prompt2" defer></script>
-  <script src="/assets/columns.js?v=20261104-inline-actions" defer></script>
-  <script src="/assets/console-search.js?v=20261119-search-all" defer></script>
+  <script src="/assets/columns.js?v=20261127-selectall" defer></script>
+  <script src="/assets/console-search.js?v=20261128-vre-admin1" defer></script>
   <script src="/assets/home-console.js?v=1" defer></script>
   <script src="/assets/site-footer.js?v=1" defer></script>
 </body>

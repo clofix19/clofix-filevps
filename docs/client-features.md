@@ -5,6 +5,9 @@ This document describes every major CloFix Cloud Console feature and its sub-fea
 - **About** - what the feature is  
 - **What you can do** - practical capabilities  
 - **Benefits** - why it matters  
+- **Client impact** (where noted) - how the capability helps MSPs and buyers in sales and operations  
+
+CloFix **FileVPS** is unique versus typical cloud VMs: guests **share the host kernel** and a **shared OS base**, with per-VPS OverlayFS **read** and **write** layers, plus **Protection Mode**, **StateGuard**, and **Secure SSH OTP** for hacker-resistant defaults. See [§3 FileVPS](#3-filevps) and [Unique FileVPS security technology](#unique-filevps-security-technology).
 
 > **Note:** Some platform-only areas (Workers, License, pricing catalogs, NLB IP pool) are operated by the CloFix admin/provider. They are summarized at the end so you understand how capacity and billing work.
 
@@ -15,6 +18,8 @@ This document describes every major CloFix Cloud Console feature and its sub-fea
 1. [Getting started](#1-getting-started)
 2. [Dashboard](#2-dashboard)
 3. [FileVPS](#3-filevps)
+   - [Unique architecture (share OS / kernel, read & write layers)](#unique-architecture-share-os--kernel-read--write-layers)
+   - [Unique FileVPS security technology](#unique-filevps-security-technology)
 4. [CloFix Library](#4-clofix-library)
 5. [Jobs & Functions](#5-jobs--functions)
 6. [Docker](#6-docker)
@@ -107,6 +112,42 @@ The home page is your fleet overview: usage charts, VPS summary, security snapsh
 
 **FileVPS** is CloFix’s managed Linux VPS. Guests run on enrolled worker hosts with cgroup limits, SSH access, optional Protection Mode, and deep links to networking, storage, and security.
 
+FileVPS is **not** a classic KVM/QEMU hardware VM. Guests **share the host kernel** and a **shared OS base** (OverlayFS). Each VPS gets its own **read** and **write** layers on top of that base — which is why create is typically tens of milliseconds, ready in about **1.7 s**, and idle host RAM per VPS stays around **~1.6 MB**.
+
+### Unique architecture (share OS / kernel, read & write layers)
+
+| Layer | What it is | Why clients care |
+|---|---|---|
+| **Write layer** (per VPS) | Where guest changes live (packages, site files, configs) | Controlled change surface; pairs with Secure SSH OTP and StateGuard commits |
+| **Read / protected view** (per VPS) | What apps see under Protection Mode | Web/process compromise ≠ rewrite the OS tree |
+| **Shared OS base** | One Ubuntu / CloFix Linux OverlayFS base on the worker | No full OS disk copy per guest — denser, faster create |
+| **Shared host kernel** | No second guest kernel boot | Near-instant start; OS-level isolation via namespaces, seccomp, cgroup v2 |
+| **Linux worker** | Enrolled host (mTLS); live free CPU/RAM/disk placement | No RAM overcommit; optional worker ZRAM for density |
+
+**Typical cloud VM vs CloFix FileVPS**
+
+| Typical cloud VM | CloFix FileVPS (unique) |
+|---|---|
+| Own guest kernel per VM | **Share kernel** — no second guest kernel |
+| Full guest OS disk copy | **Share OS base** — OverlayFS + per-VPS layers |
+| Heavy idle RAM (often 100–500+ MB) | ~1.6 MB idle host RAM / VPS |
+| Slow create / boot | ~38 ms create median · ~1.7 s ready |
+| Writable disk often fully attacker-owned after exploit | Read layer + Protection Mode + host-enforced StateGuard |
+
+> Isolation is namespaces, seccomp, cgroup, and Protection Mode — **not** hardware hypervisor isolation. Be clear with enterprise buyers: density and speed come from the shared model; security depth comes from Protection Mode, Secure SSH OTP, StateGuard, WAF, and Security Center together.
+
+### Unique FileVPS security technology
+
+These are CloFix FileVPS technologies (not generic cloud checkboxes). Use them in demos so clients see how hackers fail to own the OS.
+
+| Technology | One-line | Hacker / attacker outcome |
+|---|---|---|
+| **Protection Mode** | Guest root stays **read-only** by default | Cannot rewrite system binaries / protected paths from a web exploit |
+| **StateGuard** | **Host-enforced** signed trusted state (capture, verify, heal, activate) | Guest cannot disable or heal StateGuard; drift can auto-heal / strict |
+| **Secure SSH OTP** | Key/password **plus** single-use dashboard OTP for admin write | Stolen SSH key alone fails closed; no guest:22 DNAT bypass while on |
+
+Marketing / product pages: [FileVPS layers & benchmarks](https://clofix.com/clofix-cloud#filevps-architecture) · [Unique security](https://clofix.com/clofix-cloud#unique-security) · [Feature guide](https://clofix.com/clofix-cloud-features#feat-filevps)
+
 ### Sub-features
 
 | Sub-feature | Purpose |
@@ -120,7 +161,7 @@ The home page is your fleet overview: usage charts, VPS summary, security snapsh
 | Instance detail · Access | Root password, SSH helpers, credentials |
 | Instance detail · Services | Library software installed on this VPS |
 | Instance detail · Backups | Snapshot when stopped; restore as new VPS |
-| Instance detail · Security | Protection Mode, SSH block, delete protection, quarantine, modes |
+| Instance detail · Security | Protection Mode, SSH block, delete protection, quarantine, modes, StateGuard / Secure SSH |
 | Instance detail · Networking | Published ports, firewall rules, WAF / EFS links |
 
 ### What you can do
@@ -131,6 +172,7 @@ The home page is your fleet overview: usage charts, VPS summary, security snapsh
 - Manage PEM keys; download a private key once when generated  
 - Resize resources; set root password; open console helpers  
 - Publish TCP/UDP ports; attach volumes/EFS; enable Protection Mode  
+- Use **Secure SSH OTP** for gated admin write; use **StateGuard** for capture / verify / heal / signed commits  
 - Create backups of a **stopped** VPS; restore as a **new** instance  
 - Apply security modes / quarantine from Security Center or detail  
 - Reach managed databases over the **VPC gateway** (`10.231.0.1` + project port) with TLS  
@@ -138,10 +180,19 @@ The home page is your fleet overview: usage charts, VPS summary, security snapsh
 ### Benefits
 
 - Full VPS lifecycle without hypervisor access  
+- Shared kernel + shared OS base → density and near-instant create vs classic VMs  
+- Read / write OverlayFS layers make Protection Mode and StateGuard practical  
 - CloFix Linux is a branded Ubuntu-based guest (`ID_LIKE=ubuntu`) so Library apt packages still work  
 - Built-in metrics, logs, and security on the same page  
 - Private-path access to managed DBs without exposing engines on the public internet  
 - Safe defaults (no privileged guest escape paths exposed to tenants)  
+
+### Client impact
+
+- Sell more seats per worker without giving customers hypervisor or host shell access  
+- Clear story for leadership: **web hack ≠ own the OS** when Protection Mode + StateGuard are on  
+- Demo-ready: show layer model, then OTP unlock write, then signed StateGuard commit  
+- Private VPC path to managed DBs supports secure-by-default hosting packages  
 
 ---
 

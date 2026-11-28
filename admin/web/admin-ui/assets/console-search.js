@@ -42,6 +42,7 @@
   {name:'WAF',href:'/waf',group:'Security',hint:'OWASP CRS engine & bindings',keys:'waf owasp modsecurity crs docker vps binding engine',icon:icon.waf,core:true},
   {name:'WAF Engines',href:'/waf#waf-engines',group:'Security',hint:'Worker engine readiness',keys:'waf engine ready worker error badge',icon:icon.waf},
   {name:'WAF Bindings',href:'/waf#waf-bindings',group:'Security',hint:'Activate for Docker or VPS',keys:'waf binding activate docker vps hits blocks attacks',icon:icon.waf},
+  {name:'Virtual Resource Engine',href:'/vre',group:'Compute',hint:'vRAM vCPU ZRAM pools',keys:'vre vram vcpu zram virtual resource engine overcommit',icon:icon.vps,core:true,feature:'vre',kinds:['admin']},
   {name:'CKS',href:'/kubernetes',group:'Compute',hint:'CloFix Kubernetes',keys:'cks k8s kubernetes cluster kubernetes kubeadm helm ingress node pool namespace pod',icon:icon.vps,core:true},
   {name:'Redis Cluster',href:'/redis-services',group:'Compute',hint:'Multi-VPS Redis master-master or master-slave',keys:'cluster services redis master slave efs replication ha redis-services',icon:icon.databases,core:true},
   {name:'Volumes',href:'/volumes',group:'Storage',hint:'Persistent disks',keys:'volume disk persistent block',icon:icon.volumes,core:true},
@@ -238,6 +239,8 @@
  });
  $('console-menu')?.addEventListener('toggle',()=>{if($('console-menu').open){closePanel();closeTheme();fillMenu();}});
  $('console-theme')?.addEventListener('toggle',()=>{if($('console-theme').open){closePanel();closeMenu();}});
+ window.catalogFilterVRE=function(){ if(window.CLOFIX_VRE_ENABLED)return; const i=catalog.findIndex(x=>x.feature==='vre'||x.href==='/vre'); if(i>=0)catalog.splice(i,1); try{fillMenu();}catch(_){ } };
  fillMenu();
  remember();
 })();
+

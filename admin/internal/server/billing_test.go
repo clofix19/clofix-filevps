@@ -158,8 +158,16 @@ func TestBillingInvoiceResourceLinesAndPage(t *testing.T) {
 	s.UIDir = "../../web/admin-ui"
 	h := s.AdminHandler()
 	page := do(h, "GET", "/billing", "", tok)
-	if page.Code != 200 || !strings.Contains(page.Body.String(), `id="billing-analysis"`) || !strings.Contains(page.Body.String(), `id="chart-billing-month"`) || !strings.Contains(page.Body.String(), `id="billing-invoice-detail"`) || !strings.Contains(page.Body.String(), `id="billing-inventory-table"`) || !strings.Contains(page.Body.String(), `id="billing-due-table"`) || !strings.Contains(page.Body.String(), `data-billing-range="30d"`) || !strings.Contains(page.Body.String(), `id="billing-invoice-owner"`) || !strings.Contains(page.Body.String(), `data-billing-manage`) {
+	if page.Code != 200 || !strings.Contains(page.Body.String(), `id="billing-analysis"`) || !strings.Contains(page.Body.String(), `id="chart-billing-month"`) || !strings.Contains(page.Body.String(), `id="billing-invoice-detail"`) || !strings.Contains(page.Body.String(), `id="billing-inventory-table"`) || !strings.Contains(page.Body.String(), `id="billing-inventory-invoice-selected"`) || !strings.Contains(page.Body.String(), `id="billing-due-table"`) || !strings.Contains(page.Body.String(), `data-billing-range="30d"`) || !strings.Contains(page.Body.String(), `id="billing-invoice-owner"`) || !strings.Contains(page.Body.String(), `data-billing-manage`) {
 		t.Fatal("billing analysis UI missing", page.Code)
+	}
+	bulk := do(h, "POST", "/api/billing/invoices", `{"owner":"acme","description":"2 live resources","items":[{"resource_id":"vps-a","resource_name":"A","product":"vps","description":"A · VPS","amount_cents":500},{"resource_id":"vol-b","resource_name":"B","product":"volume","description":"B · Volume","amount_cents":250}]}`, tok)
+	var bulkInv struct{ Invoice billingInvoice }
+	if err := json.Unmarshal(bulk.Body.Bytes(), &bulkInv); err != nil || bulk.Code != 200 || bulkInv.Invoice.AmountCents != 750 || len(bulkInv.Invoice.Lines) != 2 {
+		t.Fatal("bulk items invoice", bulk.Code, bulk.Body.String())
+	}
+	if bulkInv.Invoice.Lines[0].ResourceID != "vps-a" || bulkInv.Invoice.Lines[1].ResourceID != "vol-b" {
+		t.Fatal("bulk item lines", bulk.Body.String())
 	}
 	created := do(h, "POST", "/api/pricing/plans", `{"product":"vps","name":"Starter","description":"1 vCPU","currency":"USD","monthly_cents":1000,"hourly_cents":2,"cpu":1,"ram_mb":1024,"disk_mb":20480,"visible":true,"enabled":true}`, tok)
 	var plan struct {
@@ -187,13 +195,23 @@ func TestBillingInvoiceResourceLinesAndPage(t *testing.T) {
 }
 
 func TestInvoicePDFProfessionalLayout(t *testing.T) {
+	if got := pdfClip("ma-8847b0d3f412ae1e", 16); got != "ma-8847b0d3f4..." {
+		t.Fatalf("pdfClip=%q", got)
+	}
 	inv := billingInvoice{
 		ID: "inv-layoutcheck01", Owner: "acme", Description: "Starter monthly service",
 		Currency: "USD", AmountCents: 1000, TaxCents: 50, Status: "draft", Created: time.Unix(1_700_000_000, 0).UTC(),
+		Lines: []billingInvoiceLine{{
+			Description: "Jenkins - application", ResourceID: "ma-8847b0d3f412ae1e",
+			Quantity: 1, Unit: "month", UnitCents: 1000, AmountCents: 1000,
+		}},
 	}
 	plain := string(invoicePDF(inv, invoiceBrand{TaxName: "VAT", TaxPercent: 15, Company: "Acme Cloud", From: "Acme Ops", Footer: "Custom footer line", Notes: []string{"Custom note one."}}, 0))
 	if !strings.HasPrefix(plain, "%PDF-1.4") || !strings.Contains(plain, "INVOICE") || !strings.Contains(plain, "BILL TO") || !strings.Contains(plain, "DESCRIPTION") || !strings.Contains(plain, "Total due") || !strings.Contains(plain, "inv-layoutcheck01") || !strings.Contains(plain, "UNPAID") || !strings.Contains(plain, "acme") || !strings.Contains(plain, "Acme Ops") || !strings.Contains(plain, "Custom footer line") || !strings.Contains(plain, "Custom note one.") || !strings.Contains(plain, "VAT 15%") || !strings.Contains(plain, "USD 0.50") || strings.Contains(plain, "DRAFT") || strings.Contains(plain, "/Im1") {
 		t.Fatal(plain)
+	}
+	if !strings.Contains(plain, "ma-8847b0d3f4...") || strings.Contains(plain, "ma-8847b0d3f412ae1e") {
+		t.Fatal("expected clipped resource id in PDF", plain)
 	}
 	missingTax := billingInvoice{
 		ID: "inv-taxfill01", Owner: "acme", Description: "Starter", Currency: "USD",

@@ -58,7 +58,78 @@
  function filteredRefunds(){const owner=billingOwner();return (ledger.refunds||[]).filter(r=>!owner||r.owner===owner);}
  function renderOverview(){const box=$('billing-overview-stats');if(!box)return;const o=ledger.overview||{},live=filteredInventory(),due=filteredDue(),invoices=filteredInvoices(),subs=filteredSubscriptions(),refunds=filteredRefunds();const dueUSD=due.reduce((n,s)=>n+(Number(s.due_cents)||0),0);const paid=invoices.filter(i=>i.status==='paid'),unpaid=invoices.filter(i=>i.status==='draft'),active=subs.filter(s=>s.status==='active');const usd=paid.reduce((n,i)=>n+(Number(i.usd_cents)||0),0),bdt=paid.reduce((n,i)=>n+(Number(i.bdt_cents)||0),0),liveUSD=live.reduce((n,i)=>n+(Number(i.usd_cents)||0),0),liveBDT=live.reduce((n,i)=>n+(Number(i.bdt_cents)||0),0);const scope=canManageBilling()?(billingOwner()?('Client · '+ownerLabel(billingOwner())):'All visible clients'):('Your account'+(cfMe?.account_id?' · '+cfMe.account_id:''));$('billing-overview-note').textContent=(canManageBilling()? (o.note||'Totals from recorded billing activity.') : 'Totals for your account only.')+' · '+scope;box.replaceChildren();[['Active subscriptions',active.length],['Unpaid invoices',unpaid.length],['Paid invoices',paid.length],['Paid USD',money(usd,'USD')],['Paid BDT',money(bdt,'BDT')],['Live resources',live.length],['Live USD',money(liveUSD,'USD')],['Live BDT',money(liveBDT,'BDT')],['Due bill',money(dueUSD,'USD')],['Refunds',refunds.length]].forEach(([label,value])=>{const card=document.createElement('div');card.className='stat-card';card.innerHTML=`<span class="stat-label">${label}</span><strong class="stat-value">${value??0}</strong><small class="stat-note">${o.gateway?.charges_processed?'Gateway charges live':'No card charges processed'}</small>`;box.append(card);});if(typeof window.enhanceStatWaves==='function')requestAnimationFrame(()=>window.enhanceStatWaves());}
  function renderDue(){const table=$('billing-due-table'),stats=$('billing-due-stats');if(!table)return;if($('billing-due-note')&&ledger.due?.note)$('billing-due-note').textContent=ledger.due.note;const sessions=filteredDue(),dueCents=sessions.reduce((n,s)=>n+(Number(s.due_cents)||0),0),fx=Number(ledger.overview?.currency?.bdt_per_usd)||122;if(stats){stats.replaceChildren();[['Due USD',money(dueCents,'USD')],['Due BDT',money(Math.round(dueCents*fx),'BDT')],['Sessions',sessions.length]].forEach(([label,value])=>{const card=document.createElement('div');card.className='stat-card';card.innerHTML=`<span>${label}</span><strong>${value??0}</strong><small>Hourly meter</small>`;stats.append(card);});}table.replaceChildren();row(table,['Resource','ID','Kind','Worker','Owner','Tier','Minutes','Status','Due USD','Due BDT'],true);if(!sessions.length){row(table,['No hourly usage due yet. Enable Standard or Low-cost hourly rates in Resource Pricing.','','','','','','','','','']);return;}sessions.forEach(s=>row(table,[s.name||'-',s.resource_id||'-',s.kind||'-',s.worker_name||s.worker_id||'-',ownerLabel(s.owner),s.tier||'standard',String(s.minutes||0),s.deleted?'Deleted':(s.ended?'Closed':'Running'),money(s.due_cents,'USD'),money(Math.round((Number(s.due_cents)||0)*fx),'BDT')]));}
- function renderInventory(){const table=$('billing-inventory-table');if(!table)return;table.replaceChildren();row(table,['Kind','Name','ID','Worker','State','Owner','Usage','USD','BDT','Actions'],true);const items=filteredInventory();if(!items.length){row(table,['No live VPS, CKS clusters, Redis clusters, Docker apps, load balancers, apps or storage to bill.','','','','','','','','','']);return;}for(const item of items){const usage=(item.lines||[]).map(l=>(l.usage_type||'')+' '+(l.quantity||1)+' '+(l.unit||'')).join(' · ')||(item.storage_only?'storage only':'-');const actions=document.createElement('div');actions.className='row-actions';if(canManageBilling()&&item.amount_cents>0&&item.owner)actions.append(action('Create invoice',async()=>{await api('POST','/api/billing/invoices',{owner:item.owner,description:(item.name||item.id)+' '+item.kind,amount_cents:item.amount_cents,resource_id:item.id,product:item.product});$('billing-inventory-message').textContent='Unpaid invoice created for '+item.id+'.';await loadBilling();}));row(table,[kindLabels[item.kind]||item.kind,item.name||'-',item.id,item.worker_name||item.worker_id||'-',item.state||'-',ownerLabel(item.owner),item.note?item.note+' · '+usage:usage,money(item.usd_cents,'USD'),money(item.bdt_cents,'BDT'),actions]);}}
+ function inventoryByID(id){return (ledger.inventory||[]).find(i=>i.id===id);}
+ function selectedInventoryItems(){
+  const table=$('billing-inventory-table');if(!table)return [];
+  return [...table.rows].filter(tr=>{
+   if(tr.querySelector('th'))return false;
+   const box=tr.querySelector('td.table-select input');
+   return box&&box.checked&&!tr.hidden;
+  }).map(tr=>{
+   const id=tr.dataset.resourceId||[...tr.cells].map(c=>c.textContent.trim()).find(t=>/^(vps|vol|bak|dbp|efs|lb|app|cks|rds|dkr|cmp)-/i.test(t))||'';
+   return inventoryByID(id);
+  }).filter(Boolean);
+ }
+ let inventoryInvoiceBusy=false;
+ async function createInvoicesForItems(items,msgEl){
+  const selected=selectedInventoryItems();
+  if(selected.length>1&&items.length===1&&selected.some(s=>s.id===items[0]?.id))items=selected;
+  const billable=items.filter(i=>i&&i.owner&&Number(i.amount_cents)>0);
+  if(!billable.length){
+   if(msgEl)msgEl.textContent='Select one or more billable resources (owner + amount > 0).';
+   return;
+  }
+  if(inventoryInvoiceBusy)return;
+  inventoryInvoiceBusy=true;
+  try{
+   const byOwner={};
+   billable.forEach(i=>{(byOwner[i.owner]||=[]).push(i);});
+   const owners=Object.keys(byOwner);
+   if(msgEl)msgEl.textContent=`Creating ${owners.length} invoice(s) for ${billable.length} resource(s)…`;
+   const created=[];
+   for(const owner of owners){
+    const group=byOwner[owner];
+    const centsOf=v=>Math.round(Number(v)||0);
+    const payload={
+     owner,
+     description:group.length===1?`${group[0].name||group[0].id} ${group[0].kind}`:`${group.length} live resources`,
+     amount_cents:group.reduce((n,i)=>n+centsOf(i.amount_cents),0),
+     resource_id:group.length===1?group[0].id:'',
+     product:group.length===1?(group[0].product||''):'',
+     items:group.map(i=>({
+      resource_id:String(i.id||''),
+      resource_name:String(i.name||i.id||''),
+      product:String(i.product||''),
+      description:`${i.name||i.id} · ${kindLabels[i.kind]||i.kind}`,
+      amount_cents:centsOf(i.amount_cents),
+      worker_id:String(i.worker_id||''),
+      worker_name:String(i.worker_name||'')
+     }))
+    };
+    const out=await api('POST','/api/billing/invoices',payload);
+    if(out?.invoice?.id)created.push(out.invoice.id);
+   }
+   if(msgEl)msgEl.textContent=`Created ${created.length} unpaid invoice(s): ${created.join(', ')}`;
+   await loadBilling();
+  }finally{inventoryInvoiceBusy=false;}
+ }
+ function renderInventory(){
+  const table=$('billing-inventory-table');if(!table)return;table.replaceChildren();
+  row(table,['Kind','Name','ID','Worker','State','Owner','Usage','USD','BDT','Actions'],true);
+  const items=filteredInventory();
+  if(!items.length){row(table,['No live VPS, CKS clusters, Redis clusters, Docker apps, load balancers, apps or storage to bill.','','','','','','','','','']);return;}
+  for(const item of items){
+   const usage=(item.lines||[]).map(l=>(l.usage_type||'')+' '+(l.quantity||1)+' '+(l.unit||'')).join(' · ')||(item.storage_only?'storage only':'-');
+   const actions=document.createElement('div');actions.className='row-actions';
+   if(canManageBilling()&&item.amount_cents>0&&item.owner)actions.append(action('Create invoice',async()=>{
+    try{await createInvoicesForItems([item],$('billing-inventory-message'));}
+    catch(e){$('billing-inventory-message').textContent=e.message;}
+   }));
+   row(table,[kindLabels[item.kind]||item.kind,item.name||'-',item.id,item.worker_name||item.worker_id||'-',item.state||'-',ownerLabel(item.owner),item.note?item.note+' · '+usage:usage,money(item.usd_cents,'USD'),money(item.bdt_cents,'BDT'),actions]);
+   const tr=table.rows[table.rows.length-1];
+   if(tr&&!tr.querySelector('th'))tr.dataset.resourceId=item.id||'';
+  }
+ }
  async function downloadInvoicePDF(id){const r=await fetch(`/api/billing/invoices/${encodeURIComponent(id)}/pdf`,{credentials:'include',cache:'no-store'});if(!r.ok){let err=r.status;try{err=(await r.json()).error||err;}catch(e){}throw new Error(err);}const blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=id+'.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
  function openInvoiceDetail(inv){
   const panel=$('billing-invoice-detail');if(!panel)return;
@@ -180,6 +251,13 @@
  $('pricing-gateway-form')?.addEventListener('submit',async e=>{e.preventDefault();const msg=$('pricing-gateway-message');try{const out=await api('PUT','/api/pricing/gateway',{provider:$('pricing-gateway-provider').value,publishable_key:$('pricing-gateway-publishable').value.trim(),secret:$('pricing-gateway-secret').value,enabled:$('pricing-gateway-enabled').checked});msg.textContent=out.note||'Gateway settings saved.';await loadPricing();}catch(err){msg.textContent=err.message;}});
  $('pricing-currency-form')?.addEventListener('submit',async e=>{e.preventDefault();const msg=$('pricing-currency-message');try{await api('PUT','/api/pricing/currency',{currency:$('pricing-currency-code').value.trim().toUpperCase(),tax_name:$('pricing-currency-tax-name').value.trim(),tax_percent:(()=>{const t=Number($('pricing-currency-tax').value);return Number.isFinite(t)?t:15;})(),bdt_per_usd:Number($('pricing-currency-bdt')?.value)||122,invoice_company:$('pricing-invoice-company')?.value.trim()||'',invoice_from:$('pricing-invoice-from')?.value.trim()||'',invoice_email:$('pricing-invoice-email')?.value.trim()||'',invoice_logo:$('pricing-invoice-logo')?.value.trim()||'',invoice_footer:$('pricing-invoice-footer')?.value.trim()||'',invoice_notes:$('pricing-invoice-notes')?.value||''});msg.textContent='Currency, tax and invoice PDF branding saved.';await loadPricing();}catch(err){msg.textContent=err.message;}});
  $('billing-owner-filter')?.addEventListener('change',()=>{renderOverview();renderInventory();renderDue();renderAnalysis();renderInvoices();});
+ $('billing-inventory-invoice-selected')?.addEventListener('click',async()=>{
+  const msg=$('billing-inventory-message'),btn=$('billing-inventory-invoice-selected');
+  if(btn)btn.disabled=true;
+  try{await createInvoicesForItems(selectedInventoryItems(),msg);}
+  catch(err){if(msg)msg.textContent=err.message;}
+  finally{if(btn)btn.disabled=false;}
+ });
  $('billing-due-invoice')?.addEventListener('click',async()=>{const msg=$('billing-due-message');const owner=billingOwner()||$('billing-invoice-owner')?.value||'';if(!owner){msg.textContent='Select a client account (Overview filter or Invoices form) before invoicing due usage.';return;}try{await api('POST','/api/billing/invoices',{from_due:true,owner});msg.textContent='Unpaid invoice created from due hourly usage for '+ownerLabel(owner)+'.';await loadBilling();}catch(err){msg.textContent=err.message;}});
  $('billing-invoice-detail-close')?.addEventListener('click',()=>{const panel=$('billing-invoice-detail');if(panel)panel.hidden=true;});
  $('billing-invoice-detail-pdf')?.addEventListener('click',async()=>{const id=$('billing-invoice-detail')?.dataset.invoiceId;if(!id)return;try{await downloadInvoicePDF(id);$('billing-invoice-message').textContent='Invoice PDF downloaded.';}catch(err){$('billing-invoice-message').textContent=err.message;}});
