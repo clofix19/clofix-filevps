@@ -103,6 +103,7 @@ func (s *Server) vreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vre/gate", s.auth(s.getVREGate))
 	mux.HandleFunc("GET /api/vre/optimization", s.auth(s.getVREOptimization))
 	mux.HandleFunc("PUT /api/vre/optimization", s.auth(s.putVREOptimization))
+	mux.HandleFunc("GET /api/vre/optimization/capabilities", s.auth(s.getVRECapabilities))
 	mux.HandleFunc("POST /api/vre/optimization/run", s.auth(s.runVREOptimization))
 	mux.HandleFunc("POST /api/vre/optimization/pause", s.auth(s.pauseVREOptimization))
 	mux.HandleFunc("POST /api/vre/optimization/resume", s.auth(s.resumeVREOptimization))
@@ -201,6 +202,12 @@ func (s *Server) getVREOverview(w http.ResponseWriter, r *http.Request) {
 			"opt_overhead_ms":   cp.VREOptOverheadMs,
 			"last_opt_unix":     cp.VRELastOptUnix,
 			"opt_engine_rss":    cp.VREOptEngineRSS,
+			"adv_efficiency":    cp.VREAdvEfficiencyScore,
+			"adv_supported":     cp.VREAdvSupportedCaps,
+			"adv_enabled_caps":  cp.VREAdvEnabledCaps,
+			"adv_unsupported":   cp.VREAdvUnsupportedCaps,
+			"adv_ram_saved":     cp.VREAdvPhysicalRAMSaved,
+			"adv_workload":      cp.VREAdvWorkloadProfile,
 		})
 		if wk.Status == "active" {
 			activeWorkers++
@@ -230,6 +237,11 @@ func (s *Server) getVREOverview(w http.ResponseWriter, r *http.Request) {
 			totals["opt_engine_rss"] += float64(cp.VREOptEngineRSS)
 			totals["psi_mem"] += cp.PSIMemSome10
 			totals["psi_cpu"] += cp.PSICPUSome10
+			totals["adv_efficiency"] += cp.VREAdvEfficiencyScore
+			totals["adv_supported"] += float64(cp.VREAdvSupportedCaps)
+			totals["adv_enabled_caps"] += float64(cp.VREAdvEnabledCaps)
+			totals["adv_unsupported"] += float64(cp.VREAdvUnsupportedCaps)
+			totals["adv_ram_saved"] += float64(cp.VREAdvPhysicalRAMSaved)
 			if cp.VRELastOptUnix > lastOptUnix {
 				lastOptUnix = cp.VRELastOptUnix
 			}
@@ -240,6 +252,9 @@ func (s *Server) getVREOverview(w http.ResponseWriter, r *http.Request) {
 				optMode = cp.VREOptMode
 			}
 		}
+	}
+	if activeWorkers > 0 {
+		totals["adv_efficiency"] /= float64(activeWorkers)
 	}
 	avgCPUUtil := 0.0
 	avgOverhead := 0.0
@@ -279,6 +294,12 @@ func (s *Server) getVREOverview(w http.ResponseWriter, r *http.Request) {
 			"engine_rss":       uint64(totals["opt_engine_rss"]),
 			"last_opt_unix":    lastOptUnix,
 			"force_run_seq":    cfg.Optimization.ForceRunSeq,
+			"advanced":         cfg.Optimization.Advanced,
+			"efficiency_score": totals["adv_efficiency"],
+			"adv_supported":    int(totals["adv_supported"]),
+			"adv_enabled_caps": int(totals["adv_enabled_caps"]),
+			"adv_unsupported":  int(totals["adv_unsupported"]),
+			"adv_ram_saved":    uint64(totals["adv_ram_saved"]),
 		},
 		"totals": map[string]any{
 			"workers":          activeWorkers,
@@ -530,17 +551,99 @@ func (s *Server) getVREOptimization(w http.ResponseWriter, r *http.Request) {
 	} else if !opt.IsEnabled() {
 		status = "disabled"
 	}
+	var effScore float64
+	var advSupported, advEnabled, advUnsupported int
+	var advSaved uint64
+	var advN int
+	for _, wk := range workers {
+		if wk.Status != "active" {
+			continue
+		}
+		advN++
+		effScore += wk.Capacity.VREAdvEfficiencyScore
+		advSupported += wk.Capacity.VREAdvSupportedCaps
+		advEnabled += wk.Capacity.VREAdvEnabledCaps
+		advUnsupported += wk.Capacity.VREAdvUnsupportedCaps
+		advSaved += wk.Capacity.VREAdvPhysicalRAMSaved
+	}
+	if advN > 0 {
+		effScore /= float64(advN)
+	}
 	writeJSON(w, 200, map[string]any{
-		"config":          opt,
-		"status":          status,
-		"mode":            opt.Mode,
-		"interval_sec":    opt.EffectiveIntervalSec(),
-		"success":         success,
-		"failed":          failed,
-		"skipped":         skipped,
-		"reclaimed_bytes": reclaimed,
-		"zram_saved":      zsaved,
-		"overhead_ms":     overhead,
+		"config":           opt,
+		"status":           status,
+		"mode":             opt.Mode,
+		"interval_sec":     opt.EffectiveIntervalSec(),
+		"success":          success,
+		"failed":           failed,
+		"skipped":          skipped,
+		"reclaimed_bytes":  reclaimed,
+		"zram_saved":       zsaved,
+		"overhead_ms":      overhead,
+		"advanced":         opt.Advanced,
+		"efficiency_score": effScore,
+		"adv_supported":    advSupported,
+		"adv_enabled_caps": advEnabled,
+		"adv_unsupported":  advUnsupported,
+		"adv_ram_saved":    advSaved,
+	})
+}
+
+func (s *Server) getVRECapabilities(w http.ResponseWriter, r *http.Request) {
+	if !s.requireVREAdmin(w, r) {
+		return
+	}
+	s.vre.Lock()
+	adv := s.vre.Config.Optimization.Advanced
+	s.vre.Unlock()
+	if adv.Capabilities == nil {
+		adv = vresource.DefaultAdvanced()
+	}
+	// Build reports from config defaults + known IDs (live probe lives on workers).
+	caps := make([]vresource.CapabilityReport, 0, len(vresource.AllAdvancedCapabilityIDs))
+	for _, id := range vresource.AllAdvancedCapabilityIDs {
+		cfg, ok := adv.Capabilities[id]
+		status := vresource.CapDisabled
+		if !adv.Enabled {
+			status = vresource.CapDisabled
+		} else if ok && cfg.Enabled {
+			if strings.EqualFold(cfg.Mode, "monitor_only") {
+				status = vresource.CapMonitorOnly
+			} else if strings.EqualFold(cfg.Mode, "disabled") || !cfg.Enabled {
+				status = vresource.CapDisabled
+			} else {
+				status = vresource.CapEnabled
+			}
+		}
+		caps = append(caps, vresource.CapabilityReport{
+			ID:     id,
+			Name:   id,
+			Status: status,
+		})
+	}
+	workers, _ := s.Store.ListWorkers()
+	var workerAdv []map[string]any
+	for _, wk := range workers {
+		if wk.Status != "active" || !wk.Capacity.VREEnabled {
+			continue
+		}
+		workerAdv = append(workerAdv, map[string]any{
+			"worker_id":        wk.ID,
+			"efficiency_score": wk.Capacity.VREAdvEfficiencyScore,
+			"supported":        wk.Capacity.VREAdvSupportedCaps,
+			"enabled_caps":     wk.Capacity.VREAdvEnabledCaps,
+			"unsupported":      wk.Capacity.VREAdvUnsupportedCaps,
+			"physical_saved":   wk.Capacity.VREAdvPhysicalRAMSaved,
+			"workload":         wk.Capacity.VREAdvWorkloadProfile,
+		})
+	}
+	writeJSON(w, 200, map[string]any{
+		"advanced":           adv,
+		"capability_ids":     vresource.AllAdvancedCapabilityIDs,
+		"capabilities":       caps,
+		"workers":            workerAdv,
+		"efficiency_method":  "score = clamp(0,100, 50 + 0.5*physical_RAM_saved_MiB - overhead_ms/10); measured savings only; ZRAM never counted as RAM",
+		"note":               "UNSUPPORTED is authoritative on workers after kernel probe; controller lists configured intent",
 	})
 }
 

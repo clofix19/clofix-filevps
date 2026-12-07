@@ -14,9 +14,9 @@ Logical vRAM overcommit relies on demand paging + cgroup limits + reclaim. Patho
 - Logical ZRAM size is **never** counted as physical RAM in pool math.
 - Destructive reset is refused while swap is in use.
 
-## Guest visibility (bind milestone)
+## Guest visibility
 
-Phase-1 guest visibility uses bind mounts of host-written files over `/proc/meminfo` and optionally `/proc/cpuinfo`. Full FUSE ProcFS/SysFS is a follow-on milestone.
+Virtual ProcFS/SysFS overlays (bind mounts) cover `/proc/meminfo`, `/proc/cpuinfo`, `/proc/stat`, and `/sys/devices/system/cpu/` so `free`, `top`/`htop`, `nproc`, and `lscpu` report configured vRAM/vCPU with live cgroup-backed usage. See `VRESOURCE_GUEST_VISIBILITY.md`. Remaining `/proc` and `/sys` nodes are still shared-kernel views (not a full FUSE virtual filesystem).
 
 ## Build gate
 

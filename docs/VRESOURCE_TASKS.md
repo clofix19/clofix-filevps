@@ -33,8 +33,11 @@ Track completion against the CloFix VRE plan. Mark items done only after code + 
 
 ## Phase 6 — Guest visibility
 
-- [x] Dynamic meminfo refresh from cgroup current
+- [x] Dynamic meminfo refresh from cgroup current + memory.stat
 - [x] Guest cpuinfo bind matching vCPU
+- [x] Guest /proc/stat from cgroup cpu.stat
+- [x] Guest /sys/devices/system/cpu for nproc/lscpu
+- [x] Heartbeat refresh of guest visibility overlays
 
 ## Phase 7 — Optimizer
 

@@ -62,6 +62,36 @@ func TestNormalizeOptimization(t *testing.T) {
 	}
 }
 
+func TestCustomModeAndAdvancedDefaults(t *testing.T) {
+	t.Setenv(EnvEnabled, "true")
+	c := DefaultConfig()
+	c.Optimization.Mode = ModeCustom
+	c.Optimization.IntervalSec = 12
+	c.Normalize()
+	if c.Optimization.Mode != ModeCustom {
+		t.Fatalf("mode %q", c.Optimization.Mode)
+	}
+	if c.Optimization.EffectiveIntervalSec() != 12 {
+		t.Fatalf("custom interval %d", c.Optimization.EffectiveIntervalSec())
+	}
+	if !c.Optimization.Advanced.Enabled {
+		t.Fatal("advanced should default enabled")
+	}
+	if c.Optimization.Advanced.AllowKSMCrossTenant {
+		t.Fatal("cross-tenant KSM must default false")
+	}
+	if len(c.Optimization.Advanced.Capabilities) != len(AllAdvancedCapabilityIDs) {
+		t.Fatalf("caps %d want %d", len(c.Optimization.Advanced.Capabilities), len(AllAdvancedCapabilityIDs))
+	}
+	// AllowKSM false forces cross-tenant false even if set
+	c.Optimization.Advanced.AllowKSM = false
+	c.Optimization.Advanced.AllowKSMCrossTenant = true
+	c.Normalize()
+	if c.Optimization.Advanced.AllowKSMCrossTenant {
+		t.Fatal("cross-tenant must clear when AllowKSM false")
+	}
+}
+
 func TestOptimizationEnabledDefaultsTrue(t *testing.T) {
 	c, err := ParseConfigJSON([]byte(`{"optimize_ram":true}`))
 	if err != nil {

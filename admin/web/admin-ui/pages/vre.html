@@ -9,6 +9,7 @@
       <a href="#vre-vcpu" data-settings-link aria-controls="vre-vcpu"><strong>vCPU</strong><span>Virtual CPU pool</span></a>
       <a href="#vre-zram" data-settings-link aria-controls="vre-zram"><strong>ZRAM</strong><span>Host compressed swap</span></a>
       <a href="#vre-optimization" data-settings-link aria-controls="vre-optimization"><strong>Optimization</strong><span>Auto reclaim · modes</span></a>
+      <a href="#vre-advanced" data-settings-link aria-controls="vre-advanced"><strong>Advanced</strong><span>40 capabilities · V2</span></a>
       <a href="#vre-vps" data-settings-link aria-controls="vre-vps"><strong>VPS usage</strong><span>Logical seats</span></a>
       <a href="#vre-history" data-settings-link aria-controls="vre-history"><strong>History</strong><span>Config changes</span></a>
       <a href="#vre-settings" data-settings-link aria-controls="vre-settings"><strong>Settings</strong><span>Apply · reset</span></a>
@@ -232,6 +233,7 @@
               <option value="balanced">Balanced (60s)</option>
               <option value="aggressive">Aggressive (30s)</option>
               <option value="max_density">Maximum density (10s)</option>
+              <option value="custom">Custom (admin thresholds)</option>
             </select>
           </div>
           <div class="form-field"><label for="vre-opt-interval-custom">Interval override (sec, 0=mode)</label><input id="vre-opt-interval-custom" type="number" min="0" step="1" value="0"></div>
@@ -247,6 +249,58 @@
           </div>
         </form>
         <div class="table-wrap"><table id="vre-opt-vps-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="vre-advanced" data-settings-panel hidden aria-labelledby="vre-heading-advanced">
+        <h2 id="vre-heading-advanced" tabindex="-1">Advanced Optimization</h2>
+        <p class="muted">Capability-gated V2 actions. Host-wide features default disabled or monitor-only. UNSUPPORTED means the worker kernel probe failed — never claimed without success.</p>
+        <div class="form-grid" style="margin:1rem 0">
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Efficiency score</div>
+            <div id="vre-adv-efficiency" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted" id="vre-adv-efficiency-method">methodology</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Capabilities</div>
+            <div id="vre-adv-caps-count" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted">supported · enabled · unsupported</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Physical RAM saved (adv)</div>
+            <div id="vre-adv-ram-saved" style="font-size:1.35rem;font-weight:700;margin:.35rem 0">-</div>
+            <div class="muted">measured only; ZRAM ≠ RAM</div>
+          </div>
+          <div class="panel" style="padding:14px">
+            <div class="meta-key">Workload profile</div>
+            <div id="vre-adv-workload-label" style="font-size:1.15rem;font-weight:650;margin:.35rem 0">-</div>
+            <div class="muted">config label only</div>
+          </div>
+        </div>
+        <form id="vre-adv-form" class="form-grid" style="margin-bottom:1rem">
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-enabled"><input id="vre-adv-enabled" type="checkbox" checked> Enable Advanced Optimization V2</label></div>
+          <div class="form-field"><label for="vre-adv-workload">Workload profile</label>
+            <select id="vre-adv-workload">
+              <option value="general">General</option>
+              <option value="web">Web</option>
+              <option value="database">Database</option>
+              <option value="memory_intensive">Memory intensive</option>
+              <option value="cpu_intensive">CPU intensive</option>
+              <option value="low_latency">Low latency</option>
+              <option value="max_density">Max density</option>
+            </select>
+          </div>
+          <div class="form-field"><label for="vre-adv-min-benefit">Min benefit (MiB)</label><input id="vre-adv-min-benefit" type="number" min="1" step="1" value="16"></div>
+          <div class="form-field"><label for="vre-adv-max-scan">Max scan pages (KSM)</label><input id="vre-adv-max-scan" type="number" min="0" step="128" value="1024"></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-allow-host"><input id="vre-adv-allow-host" type="checkbox"> Allow host-wide changes (admin)</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-allow-ksm"><input id="vre-adv-allow-ksm" type="checkbox"> Allow KSM (trusted only; no cross-tenant merge)</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-allow-damon"><input id="vre-adv-allow-damon" type="checkbox"> Allow DAMON reclaim (host scope)</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-allow-compact"><input id="vre-adv-allow-compact" type="checkbox"> Allow memory compaction</label></div>
+          <div class="form-field form-span"><label class="check-row" for="vre-adv-allow-zram-recomp"><input id="vre-adv-allow-zram-recomp" type="checkbox"> Allow ZRAM recompress</label></div>
+          <div class="form-actions row-actions form-span">
+            <button class="primary" type="submit">Save advanced policy</button>
+            <button class="secondary" type="button" id="vre-adv-refresh-caps">Refresh capabilities</button>
+          </div>
+        </form>
+        <div class="table-wrap"><table id="vre-adv-caps-table"></table></div>
       </div>
       <div class="panel settings-section" id="vre-vps" data-settings-panel hidden aria-labelledby="vre-heading-vps">
         <h2 id="vre-heading-vps" tabindex="-1">VPS usage</h2>

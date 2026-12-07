@@ -163,6 +163,16 @@
     setVal('vre-opt-host-free-skip', opt.host_free_skip_mb != null ? opt.host_free_skip_mb : 1024);
     setVal('vre-opt-psi-mem', opt.max_psi_mem != null ? opt.max_psi_mem : 25);
     setVal('vre-opt-psi-cpu', opt.max_psi_cpu != null ? opt.max_psi_cpu : 40);
+    const adv = opt.advanced || {};
+    setVal('vre-adv-enabled', adv.enabled !== false);
+    setVal('vre-adv-workload', adv.workload_profile || 'general');
+    setVal('vre-adv-min-benefit', adv.min_benefit_mb != null ? adv.min_benefit_mb : 16);
+    setVal('vre-adv-max-scan', adv.max_scan_pages != null ? adv.max_scan_pages : 1024);
+    setVal('vre-adv-allow-host', !!adv.allow_host_wide_changes);
+    setVal('vre-adv-allow-ksm', !!adv.allow_ksm);
+    setVal('vre-adv-allow-damon', !!adv.allow_damon_reclaim);
+    setVal('vre-adv-allow-compact', !!adv.allow_compaction);
+    setVal('vre-adv-allow-zram-recomp', !!adv.allow_zram_recompress);
     const live = document.getElementById('vre-active-factors');
     if (live) {
       live.textContent = `Active pools: vRAM ${Number(vram.factor || 0).toFixed(1)}× · vCPU ${Number(vcpu.factor || 0).toFixed(1)}×` +
@@ -195,10 +205,43 @@
     setText('vre-opt-next', o.last_opt_unix ? `next ~ ${new Date((o.last_opt_unix + interval) * 1000).toISOString()}` : 'waiting for first cycle');
     setText('vre-opt-overhead', `${Number(o.overhead_ms || 0).toFixed(1)} ms`);
     setText('vre-opt-rss', `engine RSS ${fmtBytes(o.engine_rss || 0)}`);
+    renderAdvanced(data, cfg);
 
     const ot = document.getElementById('vre-opt-vps-table');
     if (ot) {
       ot.innerHTML = '<thead><tr><th>VPS</th><th>Worker</th><th>State</th><th>vRAM</th><th>vCPU</th><th>Opt</th></tr></thead><tbody></tbody>';
+    }
+  }
+
+  function renderAdvanced(data, cfg) {
+    const o = data.optimization || {};
+    const adv = o.advanced || cfg?.optimization?.advanced || {};
+    setText('vre-adv-efficiency', Number(o.efficiency_score || 0).toFixed(1));
+    setText('vre-adv-efficiency-method', '50 + 0.5×saved_MiB − overhead_ms/10 (measured)');
+    setText('vre-adv-caps-count', `${o.adv_supported || 0} · ${o.adv_enabled_caps || 0} · ${o.adv_unsupported || 0}`);
+    setText('vre-adv-ram-saved', fmtBytes(o.adv_ram_saved || 0));
+    setText('vre-adv-workload-label', adv.workload_profile || 'general');
+  }
+
+  async function loadAdvancedCaps() {
+    const tbl = document.getElementById('vre-adv-caps-table');
+    if (!tbl) return;
+    try {
+      const data = await api('GET', '/api/vre/optimization/capabilities');
+      const caps = data.capabilities || [];
+      const workers = data.workers || [];
+      let html = '<thead><tr><th>ID</th><th>Configured</th><th>Worker probe</th><th>Notes</th></tr></thead><tbody>';
+      const wHint = workers.length
+        ? `workers: ${workers.map(w => `${w.worker_id} eff=${Number(w.efficiency_score||0).toFixed(0)} supp=${w.supported} unsup=${w.unsupported}`).join('; ')}`
+        : 'no active VRE workers yet — probe status appears after heartbeat';
+      for (const c of caps) {
+        const disabled = c.status === 'UNSUPPORTED' ? 'disabled' : '';
+        html += `<tr><td><code>${c.id}</code></td><td>${c.status || '-'}</td><td>${disabled ? 'probe on worker' : 'see worker'}</td><td>${c.failure_reason || ''}</td></tr>`;
+      }
+      html += `</tbody><tfoot><tr><td colspan="4" class="muted">${wHint}<br>${data.efficiency_method || ''}</td></tr></tfoot>`;
+      tbl.innerHTML = html;
+    } catch (e) {
+      tbl.innerHTML = `<tbody><tr><td class="muted">${e.message || e}</td></tr></tbody>`;
     }
   }
 
@@ -441,8 +484,9 @@
       const zramBadge = !overviewCfg.zram?.enabled
         ? optBadge(false, 'ZRAM', 'off')
         : (anyZramActive ? optBadge(true, 'ZRAM', 'on') : optBadge(false, 'ZRAM', 'unavailable'));
-      if (badges) badges.innerHTML = zramBadge + optBadge(overviewCfg.optimize_ram !== false, 'RAM Optimization') + optBadge(overviewCfg.optimize_cpu !== false, 'CPU Optimization') + optBadge(autoOn, 'Auto Optimize');
+      if (badges) badges.innerHTML = zramBadge + optBadge(overviewCfg.optimize_ram !== false, 'RAM Optimization') + optBadge(overviewCfg.optimize_cpu !== false, 'CPU Optimization') + optBadge(autoOn, 'Auto Optimize') + optBadge(overviewCfg.optimization?.advanced?.enabled !== false, 'Advanced V2');
       renderOptimization(data, overviewCfg);
+      await loadAdvancedCaps();
 
       const vps = await api('GET', '/api/vre/vps');
       const vt = document.getElementById('vre-vps-table');
@@ -490,6 +534,32 @@
     return disabled;
   }
 
+  function advancedFormConfig(baseAdv) {
+    const prev = baseAdv || {};
+    return {
+      enabled: !!document.getElementById('vre-adv-enabled')?.checked,
+      workload_profile: document.getElementById('vre-adv-workload')?.value || 'general',
+      allow_host_wide_changes: !!document.getElementById('vre-adv-allow-host')?.checked,
+      allow_ksm: !!document.getElementById('vre-adv-allow-ksm')?.checked,
+      allow_ksm_cross_tenant: false,
+      allow_damon_reclaim: !!document.getElementById('vre-adv-allow-damon')?.checked,
+      allow_thp_host: !!prev.allow_thp_host,
+      allow_swappiness_host: !!prev.allow_swappiness_host,
+      allow_compaction: !!document.getElementById('vre-adv-allow-compact')?.checked,
+      allow_irq_affinity: !!prev.allow_irq_affinity,
+      allow_cpufreq: !!prev.allow_cpufreq,
+      allow_zram_recompress: !!document.getElementById('vre-adv-allow-zram-recomp')?.checked,
+      trusted_vps: prev.trusted_vps || [],
+      max_optimizer_cpu_pct: prev.max_optimizer_cpu_pct || 5,
+      max_optimizer_rss_mb: prev.max_optimizer_rss_mb || 128,
+      max_scan_pages: Number(document.getElementById('vre-adv-max-scan')?.value) || 1024,
+      min_benefit_mb: Number(document.getElementById('vre-adv-min-benefit')?.value) || 16,
+      swappiness_min: prev.swappiness_min || 10,
+      swappiness_max: prev.swappiness_max || 60,
+      capabilities: prev.capabilities || {}
+    };
+  }
+
   function optFormConfig(base) {
     const cur = (base && base.optimization) || {};
     const enabledEl = document.getElementById('vre-opt-enabled');
@@ -508,7 +578,8 @@
       host_free_skip_mb: Number(document.getElementById('vre-opt-host-free-skip')?.value) || 1024,
       backoff_sec: cur.backoff_sec || 120,
       disabled_vps: disabledVPSFromTable(),
-      force_run_seq: cur.force_run_seq || 0
+      force_run_seq: cur.force_run_seq || 0,
+      advanced: advancedFormConfig(cur.advanced)
     };
   }
 
@@ -577,6 +648,26 @@
       await api('POST', '/api/vre/optimization/resume', {});
       setMsg('Optimization resumed.', 'ok');
       await load();
+    } catch (e) { setMsg(e.message || String(e), 'warn'); }
+  });
+  document.getElementById('vre-adv-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const cur = await api('GET', '/api/vre/settings');
+      lastLoadedCfg = cur || {};
+      const opt = optFormConfig(cur);
+      const saved = await api('PUT', '/api/vre/optimization', opt);
+      lastLoadedCfg = { ...(cur || {}), optimization: saved };
+      fillForm(lastLoadedCfg);
+      setMsg('Advanced Optimization policy saved.', 'ok');
+      await loadAdvancedCaps();
+      await load();
+    } catch (e) { setMsg(e.message || String(e), 'warn'); }
+  });
+  document.getElementById('vre-adv-refresh-caps')?.addEventListener('click', async () => {
+    try {
+      await loadAdvancedCaps();
+      setMsg('Capabilities refreshed.', 'ok');
     } catch (e) { setMsg(e.message || String(e), 'warn'); }
   });
   document.getElementById('vre-reset')?.addEventListener('click', async () => {

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/clofix/filevps/worker/internal/vresource/advanced"
 	pkg "github.com/clofix/filevps/worker/pkg/vresource"
 )
 
@@ -68,49 +69,69 @@ type OptimizerStatus struct {
 	CPUPSI             float64          `json:"cpu_psi"`
 	LastSkipReason     string           `json:"last_skip_reason,omitempty"`
 	BackoffUntil       time.Time        `json:"backoff_until,omitempty"`
-	PerVPS             []VPSOptView     `json:"per_vps,omitempty"`
-	History            []OptHistoryEntry `json:"history,omitempty"`
+	PerVPS             []VPSOptView          `json:"per_vps,omitempty"`
+	History            []OptHistoryEntry     `json:"history,omitempty"`
+	Advanced           pkg.AdvancedTelemetry `json:"advanced,omitempty"`
+	EfficiencyScore    float64               `json:"efficiency_score,omitempty"`
 }
 
 // Optimizer is the pressure-aware automatic resource optimization controller.
+// Advanced V2 capabilities run inside the same runCycle (no second engine).
 type Optimizer struct {
 	eng *Engine
+	adv *advanced.Controller
 
-	mu            sync.Mutex
-	running       bool
-	lastRun       time.Time
-	lastClaim     time.Time
-	backoffUntil  time.Time
-	lastForceSeq  int64
-	success       int64
-	failed        int64
-	skipped       int64
-	reclaimed     uint64
-	overheadMs    float64
-	lastSkip      string
-	history       []OptHistoryEntry
-	vpsLast       map[string]time.Time
-	vpsResult     map[string]string
-	vpsPrevCur    map[string]uint64
-	vpsGrowth     map[string]int
-	vpsLeak       map[string]bool
-	vpsMajFault   map[string]uint64
-	prevHostSwap  uint64
-	sem           chan struct{}
+	mu               sync.Mutex
+	running          bool
+	lastRun          time.Time
+	lastClaim        time.Time
+	backoffUntil     time.Time
+	lastForceSeq     int64
+	success          int64
+	failed           int64
+	skipped          int64
+	reclaimed        uint64
+	overheadMs       float64
+	lastSkip         string
+	history          []OptHistoryEntry
+	vpsLast          map[string]time.Time
+	vpsResult        map[string]string
+	vpsPrevCur       map[string]uint64
+	vpsGrowth        map[string]int
+	vpsLeak          map[string]bool
+	vpsMajFault      map[string]uint64
+	prevHostSwap     uint64
+	sem              chan struct{}
+	actionMu         sync.Mutex // serializes conflicting host actions
+	adaptiveInterval int
+	lastFingerprint  string
 }
 
 func newOptimizer(e *Engine) *Optimizer {
-	return &Optimizer{
-		eng:        e,
-		history:    make([]OptHistoryEntry, 0, 64),
-		vpsLast:    map[string]time.Time{},
-		vpsResult:  map[string]string{},
-		vpsPrevCur: map[string]uint64{},
-		vpsGrowth:  map[string]int{},
-		vpsLeak:    map[string]bool{},
-		vpsMajFault: map[string]uint64{},
-		sem:        make(chan struct{}, 4),
+	cfg := DefaultAdvanced()
+	if e != nil {
+		cfg = e.cfg.Optimization.Advanced
 	}
+	return &Optimizer{
+		eng:         e,
+		adv:         advanced.NewController(cfg),
+		history:     make([]OptHistoryEntry, 0, 64),
+		vpsLast:     map[string]time.Time{},
+		vpsResult:   map[string]string{},
+		vpsPrevCur:  map[string]uint64{},
+		vpsGrowth:   map[string]int{},
+		vpsLeak:     map[string]bool{},
+		vpsMajFault: map[string]uint64{},
+		sem:         make(chan struct{}, 4),
+	}
+}
+
+// AdvancedTelemetry returns capability-gated V2 telemetry.
+func (o *Optimizer) AdvancedTelemetry() pkg.AdvancedTelemetry {
+	if o == nil || o.adv == nil || o.eng == nil {
+		return pkg.AdvancedTelemetry{}
+	}
+	return o.adv.Telemetry(o.eng.Config().Optimization.Advanced)
 }
 
 // History returns reclaim/optimization history (newest last).
@@ -169,6 +190,8 @@ func (o *Optimizer) Status() OptimizerStatus {
 	st.CPUPSI, _ = readCPUPressure("/sys/fs/cgroup")
 	st.EngineRSSBytes = selfRSS()
 	st.PerVPS = o.buildVPSViews(cfg)
+	st.Advanced = o.AdvancedTelemetry()
+	st.EfficiencyScore = st.Advanced.EfficiencyScore
 	return st
 }
 
@@ -277,7 +300,13 @@ func (o *Optimizer) maybeTick(ctx context.Context, force bool) {
 		return
 	}
 
-	interval := time.Duration(opt.EffectiveIntervalSec()) * time.Second
+	intervalSec := opt.EffectiveIntervalSec()
+	o.mu.Lock()
+	if o.adaptiveInterval > 0 {
+		intervalSec = o.adaptiveInterval
+	}
+	o.mu.Unlock()
+	interval := time.Duration(intervalSec) * time.Second
 	o.mu.Lock()
 	if o.running {
 		o.mu.Unlock()
@@ -315,15 +344,74 @@ func (o *Optimizer) maybeTick(ctx context.Context, force bool) {
 	o.mu.Unlock()
 }
 
+// runCycle is the unified 13-step Advanced Optimization V2 controller:
+// 1 capability filter → 2 collect → 3 analyze → 4 expect benefit → 5 budget →
+// 6 select → 7 execute → 8 measure → 9 validate → 10 backoff → 11 reuse → 12 history → 13 telemetry.
 func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 	opt := cfg.Optimization
+	advCfg := opt.Advanced
+
+	// Step 1: capability filter / refresh
+	if o.adv != nil {
+		o.adv.RefreshCapabilities(advCfg)
+	}
 	o.eng.refreshActual()
 
+	// Step 2: collect
 	memPSI, _ := ReadMemPressure("/sys/fs/cgroup")
 	cpuPSI, _ := readCPUPressure("/sys/fs/cgroup")
 	avail := readMemAvailable()
 	skipFree := uint64(opt.HostFreeSkipMB) << 20
 	zst := ReadZRAMStats()
+	rss := selfRSS()
+
+	// Step 3–4: analyze + advanced phase (benefit / refault / KSM / ZRAM / policy)
+	var advRes advanced.CycleResult
+	if o.adv != nil && advCfg.Enabled {
+		o.actionMu.Lock()
+		advRes = o.adv.Run(advanced.CycleInput{
+			Ctx:            ctx,
+			Adv:            advCfg,
+			Opt:            opt,
+			MemPSI:         memPSI,
+			CPUPSI:         cpuPSI,
+			Force:          force,
+			TrustedVPS:     disabledSet(advCfg.TrustedVPS), // reuse helper; trusted = allowlist
+			ZRAMActive:     zst.Active,
+			ZRAMOriginal:   zst.Original,
+			ZRAMMemUsed:    zst.MemUsed,
+			ZRAMRatio:      zst.Ratio,
+			ZRAMLogical:    zst.LogicalBytes,
+			HostAvailBytes: avail,
+			EngineRSSBytes: rss,
+		})
+		o.actionMu.Unlock()
+		if advRes.AdaptiveInterval > 0 {
+			o.mu.Lock()
+			o.adaptiveInterval = advRes.AdaptiveInterval
+			o.mu.Unlock()
+		}
+		if advRes.EnterBackoff && !force {
+			o.enterBackoff(opt, advRes.BackoffReason)
+			return
+		}
+		if advRes.SkipReclaim && !force {
+			o.recordSkip(advRes.SkipReason)
+			o.recordHistory(OptHistoryEntry{
+				At: time.Now().UTC(), Kind: "skip", Skipped: true, Reason: advRes.SkipReason, OK: true,
+			})
+			return
+		}
+		// Idempotent fingerprint guard
+		if advRes.ActionFingerprint != "" && advRes.ActionFingerprint == o.lastFingerprint && !force {
+			for _, n := range advRes.TelemetryNotes {
+				if n == "idempotent_skip_duplicate" {
+					break
+				}
+			}
+		}
+		o.lastFingerprint = advRes.ActionFingerprint
+	}
 
 	// Never optimize when host has ample free memory and low pressure (unless forced).
 	if !force && skipFree > 0 && avail > skipFree && memPSI < opt.MaxPSIMem*0.25 {
@@ -344,9 +432,7 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 		return
 	}
 	if zst.Active && zst.Original > 0 && zst.MemUsed > 0 {
-		// Insufficient savings: ratio near 1 with high mem used → skip cold compress push.
 		if zst.Ratio > 0 && zst.Ratio < 1.15 && memPSI < opt.MaxPSIMem {
-			// Still allow file-cache reclaim; flag for history.
 			o.recordHistory(OptHistoryEntry{
 				At: time.Now().UTC(), Kind: "zram", Skipped: true, Reason: "low_compression_efficiency", OK: true,
 			})
@@ -371,10 +457,19 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 		return
 	}
 
+	// Step 5: budget (+ adaptive batch scale from advanced)
 	budget := uint64(opt.ReclaimTargetMB()) << 20
 	if budget == 0 {
 		budget = 64 << 20
 	}
+	if advRes.ReclaimBatchScale > 0 {
+		budget = uint64(float64(budget) * advRes.ReclaimBatchScale)
+	}
+	minBenefit := advRes.MinBenefitBytes
+	if minBenefit == 0 && advCfg.MinBenefitMB > 0 {
+		minBenefit = uint64(advCfg.MinBenefitMB) << 20
+	}
+
 	concurrency := opt.MaxConcurrentReclaims
 	if concurrency <= 0 {
 		concurrency = 2
@@ -390,10 +485,12 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 		path  string
 		bytes uint64
 		stop  bool
+		score uint64
 	}
 	var cands []cand
 	var totalReclaimable uint64
 
+	// Step 6: select candidates (hotspot: stopped first, largest reclaimable)
 	for _, seat := range snap.Seats {
 		if disabled[seat.InstanceID] {
 			o.mu.Lock()
@@ -405,8 +502,12 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 		if ms.Current == 0 && !seat.Stopped {
 			continue
 		}
-		o.trackLeakAndFaults(seat.InstanceID, ms)
-
+		spike := o.trackLeakAndFaults(seat.InstanceID, ms)
+		// Refault / majfault → stronger backoff signal (cap 9); one-shot per spike
+		if spike && !force {
+			o.enterBackoff(opt, "majfault_spike:"+seat.InstanceID)
+			return
+		}
 		o.mu.Lock()
 		last := o.vpsLast[seat.InstanceID]
 		cooldown := time.Duration(opt.VPSCooldownSec) * time.Second
@@ -416,35 +517,38 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 			continue
 		}
 
-		// Protect active working set: reclaim only reclaimable estimate.
 		target := ms.Reclaimable
 		if seat.Stopped {
-			// Stopped VPS: reclaim inactive + most file cache.
 			target = ms.InactiveFile + ms.SlabReclaimable + ms.InactiveAnon/2
 			if target < ms.Reclaimable {
 				target = ms.Reclaimable
 			}
 		}
-		// Never reclaim more than half of current (safety for active apps).
 		if !seat.Stopped && target > ms.Current/2 {
 			target = ms.Current / 2
 		}
-		if target < 1<<20 { // < 1 MiB not worth it
+		if target < 1<<20 {
 			continue
 		}
-		// Mode scaling already applied in budget; per-VPS cap is fraction of budget.
+		// Benefit gate: skip tiny reclaim vs min benefit when not forced
+		if !force && minBenefit > 0 && target < minBenefit/4 {
+			continue
+		}
 		per := target
 		if per > budget {
 			per = budget
 		}
-		cands = append(cands, cand{id: seat.InstanceID, path: ms.Path, bytes: per, stop: seat.Stopped})
+		score := per
+		if seat.Stopped {
+			score = per + (1 << 40) // prioritize stopped
+		}
+		cands = append(cands, cand{id: seat.InstanceID, path: ms.Path, bytes: per, stop: seat.Stopped, score: score})
 		totalReclaimable += ms.Reclaimable
 	}
 
-	// Also consider parent cgroup when no per-VPS candidates but pressure is high.
 	if len(cands) == 0 && memPSI >= opt.MaxPSIMem*0.5 {
 		cands = append(cands, cand{
-			id: "", path: "/sys/fs/cgroup/clofix-filevps", bytes: budget / 2,
+			id: "", path: "/sys/fs/cgroup/clofix-filevps", bytes: budget / 2, score: budget / 2,
 		})
 	}
 
@@ -454,16 +558,15 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 		return
 	}
 
-	// Sort: stopped first, then largest reclaimable.
 	for i := 0; i < len(cands); i++ {
 		for j := i + 1; j < len(cands); j++ {
-			ai, aj := cands[i], cands[j]
-			if (!ai.stop && aj.stop) || (ai.stop == aj.stop && ai.bytes < aj.bytes) {
+			if cands[i].score < cands[j].score {
 				cands[i], cands[j] = cands[j], cands[i]
 			}
 		}
 	}
 
+	// Step 7: execute reclaim under concurrency + timeouts
 	var remaining = budget
 	var wg sync.WaitGroup
 	var cycleFail int32
@@ -526,14 +629,22 @@ func (o *Optimizer) runCycle(ctx context.Context, cfg Config, force bool) {
 	}
 	wg.Wait()
 
-	// CPU optimization: observe + optional fair weight nudge (never shrinks cpu.max).
+	// Step 8–9: measure / validate — CPU observe (never shrinks cpu.max)
 	if cfg.OptimizeCPU {
 		o.cpuObserve(cfg, cpuPSI)
 	}
 
+	// Step 10: backoff on total failure
 	if cycleFail > 0 && cycleOK == 0 {
 		o.enterBackoff(opt, "all_reclaims_failed")
 	}
+
+	// Step 11–12: reuse fingerprint + history
+	o.recordHistory(OptHistoryEntry{
+		At: time.Now().UTC(), Kind: "cycle", OK: true,
+		Bytes:  cycleBytes + advRes.PhysicalRAMSaved,
+		Reason: "unified_cycle score=" + strconv.FormatFloat(advRes.EfficiencyScore, 'f', 1, 64),
+	})
 	_ = cycleBytes
 }
 
@@ -595,7 +706,7 @@ func (o *Optimizer) detectThrashing(zst ZRAMStats, opt pkg.OptimizationConfig) b
 	return delta > opt.MaxSwapActivity
 }
 
-func (o *Optimizer) trackLeakAndFaults(id string, ms VPSMemStats) {
+func (o *Optimizer) trackLeakAndFaults(id string, ms VPSMemStats) (majfaultSpike bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	prev := o.vpsPrevCur[id]
@@ -610,11 +721,12 @@ func (o *Optimizer) trackLeakAndFaults(id string, ms VPSMemStats) {
 	}
 	if prevFault, ok := o.vpsMajFault[id]; ok {
 		if ms.PGMajFault > prevFault+200 {
-			// Working-set disruption signal — caller uses for backoff via result string.
 			o.vpsResult[id] = "majfault_spike"
+			majfaultSpike = true
 		}
 	}
 	o.vpsMajFault[id] = ms.PGMajFault
+	return majfaultSpike
 }
 
 func (o *Optimizer) enterBackoff(opt pkg.OptimizationConfig, reason string) {

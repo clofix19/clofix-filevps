@@ -15,9 +15,10 @@ const EnvEnabled = "CLOFIX_VRE_ENABLED"
 
 // Optimization modes.
 const (
-	ModeBalanced    = "balanced"
-	ModeAggressive  = "aggressive"
-	ModeMaxDensity  = "max_density"
+	ModeBalanced   = "balanced"
+	ModeAggressive = "aggressive"
+	ModeMaxDensity = "max_density"
+	// ModeCustom is defined in advanced.go as ModeCustom.
 )
 
 // Enabled reports whether VRE is turned on for this process (provider build gate).
@@ -65,6 +66,8 @@ type OptimizationConfig struct {
 	DisabledVPS           []string `json:"disabled_vps"`
 	// ForceRunSeq is bumped by the controller to request Optimize Now on workers.
 	ForceRunSeq int64 `json:"force_run_seq,omitempty"`
+	// Advanced holds Advanced Optimization V2 policy (capability-gated).
+	Advanced AdvancedConfig `json:"advanced"`
 }
 
 // Bool returns a *bool for JSON-friendly defaults.
@@ -118,6 +121,7 @@ func DefaultOptimization() OptimizationConfig {
 		HostFreeSkipMB:        1024,
 		BackoffSec:            120,
 		DisabledVPS:           nil,
+		Advanced:              DefaultAdvanced(),
 	}
 }
 
@@ -128,6 +132,8 @@ func ModeIntervalSec(mode string) int {
 		return 30
 	case ModeMaxDensity, "maximum_density", "max-density":
 		return 10
+	case ModeCustom:
+		return 60 // custom uses IntervalSec override when set
 	default:
 		return 60
 	}
@@ -222,12 +228,47 @@ func (c *Config) Normalize() {
 		o.Mode = ModeBalanced
 	}
 	switch strings.ToLower(o.Mode) {
-	case ModeBalanced, ModeAggressive, ModeMaxDensity:
+	case ModeBalanced, ModeAggressive, ModeMaxDensity, ModeCustom:
 		o.Mode = strings.ToLower(o.Mode)
 	case "maximum_density", "max-density":
 		o.Mode = ModeMaxDensity
 	default:
 		o.Mode = ModeBalanced
+	}
+	if o.Advanced.Capabilities == nil {
+		o.Advanced = DefaultAdvanced()
+	} else {
+		def := DefaultAdvanced()
+		if o.Advanced.WorkloadProfile == "" {
+			o.Advanced.WorkloadProfile = WorkloadGeneral
+		}
+		for id, cfg := range def.Capabilities {
+			if _, ok := o.Advanced.Capabilities[id]; !ok {
+				o.Advanced.Capabilities[id] = cfg
+			}
+		}
+	}
+	if o.Advanced.MaxOptimizerCPUPct <= 0 {
+		o.Advanced.MaxOptimizerCPUPct = 5
+	}
+	if o.Advanced.MaxOptimizerRSSMB <= 0 {
+		o.Advanced.MaxOptimizerRSSMB = 128
+	}
+	if o.Advanced.MaxScanPages <= 0 {
+		o.Advanced.MaxScanPages = 1024
+	}
+	if o.Advanced.MinBenefitMB <= 0 {
+		o.Advanced.MinBenefitMB = 16
+	}
+	if o.Advanced.SwappinessMin <= 0 {
+		o.Advanced.SwappinessMin = 10
+	}
+	if o.Advanced.SwappinessMax <= 0 {
+		o.Advanced.SwappinessMax = 60
+	}
+	// Safety: never allow unrestricted cross-tenant KSM by default path.
+	if !o.Advanced.AllowKSM {
+		o.Advanced.AllowKSMCrossTenant = false
 	}
 	if o.MaxReclaimMB <= 0 {
 		o.MaxReclaimMB = 128

@@ -10,11 +10,19 @@ import (
 	"time"
 )
 
-// EnsureZRAM enables /dev/zram0 at the requested logical size. A zero size
-// leaves host swap configuration untouched. ZRAM is host-wide worker capacity.
+// EnsureZRAM enables /dev/zram0 at the requested logical size with priority 100.
 func EnsureZRAM(sizeMB int64) error {
+	return EnsureZRAMPriority(sizeMB, 100)
+}
+
+// EnsureZRAMPriority enables /dev/zram0 at sizeMB with the given swapon priority.
+// A zero size leaves host swap configuration untouched. ZRAM is never counted as RAM.
+func EnsureZRAMPriority(sizeMB int64, priority int) error {
 	if sizeMB <= 0 {
 		return nil
+	}
+	if priority <= 0 {
+		priority = 100
 	}
 	sys := "/sys/block/zram0"
 	if _, err := os.Stat(sys + "/disksize"); err != nil {
@@ -62,7 +70,7 @@ func EnsureZRAM(sizeMB int64) error {
 	if out, err := exec.Command("mkswap", "-f", device).CombinedOutput(); err != nil {
 		return fmt.Errorf("initialize zram swap: %s: %w", strings.TrimSpace(string(out)), err)
 	}
-	if out, err := exec.Command("swapon", "--priority", "100", device).CombinedOutput(); err != nil {
+	if out, err := exec.Command("swapon", "--priority", strconv.Itoa(priority), device).CombinedOutput(); err != nil {
 		return fmt.Errorf("enable zram swap: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 	return nil

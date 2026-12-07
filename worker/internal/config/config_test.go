@@ -22,3 +22,16 @@ func TestResolveInstallationIDPrecedence(t *testing.T) {
 	}
 	_ = os.Unsetenv("CLOFIX_INSTALLATION_ID")
 }
+
+func TestLoadAppliesEnvWithoutWorkerJSON(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLOFIX_CONFIG_DIR", dir)
+	t.Setenv("CLOFIX_INSTALLATION_ID", "ctl-from-env")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.InstallationID != "ctl-from-env" {
+		t.Fatalf("got %q", cfg.InstallationID)
+	}
+}

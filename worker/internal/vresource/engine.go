@@ -100,7 +100,11 @@ func (e *Engine) ApplyConfig(cfg Config) error {
 	cfg.Normalize()
 	e.mu.Lock()
 	e.cfg = cfg
+	e.caps = ProbeCapabilities()
 	e.mu.Unlock()
+	if e.opt != nil && e.opt.adv != nil {
+		e.opt.adv.RefreshCapabilities(cfg.Optimization.Advanced)
+	}
 	e.loadPhysical()
 	if err := e.applyPoolSizes(); err != nil {
 		return err
@@ -221,6 +225,7 @@ func (e *Engine) Overview() map[string]any {
 	zerr := e.zramError
 	e.mu.RUnlock()
 	z := ReadZRAMStats()
+	optStatus := e.opt.Status()
 	out := map[string]any{
 		"enabled":      e.Active(),
 		"build_gate":   Enabled(),
@@ -228,8 +233,9 @@ func (e *Engine) Overview() map[string]any {
 		"capabilities": e.Caps(),
 		"pool":         e.pool.Snapshot(),
 		"zram":         z,
-		"optimization": e.opt.Status(),
+		"optimization": optStatus,
 		"history":      e.opt.History(),
+		"advanced":     optStatus.Advanced,
 	}
 	if zerr != "" {
 		out["zram_error"] = zerr

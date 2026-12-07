@@ -47,14 +47,13 @@ func path() string        { return filepath.Join(ConfigDir(), "worker.json") }
 func Load() (Config, error) {
 	c := Default()
 	b, err := os.ReadFile(path())
-	if errors.Is(err, os.ErrNotExist) {
-		return c, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
-	if err := json.Unmarshal(b, &c); err != nil {
-		return c, err
+	if err == nil {
+		if err := json.Unmarshal(b, &c); err != nil {
+			return c, err
+		}
 	}
 	if raw, ok := os.LookupEnv("CLOFIX_USER_NS"); ok {
 		v, err := strconv.ParseBool(raw)
@@ -76,6 +75,8 @@ func Load() (Config, error) {
 	if v := os.Getenv("CLOFIX_S3_DATA_DIR"); v != "" {
 		c.S3DataDir = v
 	}
+	// Always resolve after optional worker.json load so env / baked ID apply
+	// even on a fresh volume with no config file yet.
 	c.InstallationID = ResolveInstallationID(c)
 	return c, nil
 }

@@ -3,6 +3,7 @@ package vresource
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,38 @@ func TestWriteGuestCPUInfo(t *testing.T) {
 	s := string(b)
 	if !strings.Contains(s, "processor\t: 0") || !strings.Contains(s, "processor\t: 1") {
 		t.Fatalf("cpuinfo missing processors: %s", s)
+	}
+}
+
+func TestWriteGuestVisibility(t *testing.T) {
+	dir := t.TempDir()
+	paths := GuestVisPaths{
+		Meminfo: filepath.Join(dir, "meminfo"),
+		CPUInfo: filepath.Join(dir, "cpuinfo"),
+		Stat:    filepath.Join(dir, "stat"),
+		CPUSys:  filepath.Join(dir, "cpu"),
+	}
+	err := WriteGuestVisibility(paths, GuestVisInput{
+		RAMMB: 1024, SwapMB: 512, VCPUs: 2,
+		ActualBytes: 128 << 20, ActiveAnon: 64 << 20, InactiveFile: 16 << 20,
+		UsageUsec: 500000, UserUsec: 300000, SystemUsec: 200000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem, _ := os.ReadFile(paths.Meminfo)
+	if !strings.Contains(string(mem), "MemTotal:") || !strings.Contains(string(mem), "Active(anon):") {
+		t.Fatalf("meminfo: %s", mem)
+	}
+	st, _ := os.ReadFile(paths.Stat)
+	if !strings.Contains(string(st), "cpu  ") || !strings.Contains(string(st), "cpu0 ") || !strings.Contains(string(st), "cpu1 ") {
+		t.Fatalf("stat: %s", st)
+	}
+	online, err := os.ReadFile(filepath.Join(paths.CPUSys, "online"))
+	if err != nil || strings.TrimSpace(string(online)) != "0-1" {
+		t.Fatalf("online: %q %v", online, err)
+	}
+	if _, err := os.Stat(filepath.Join(paths.CPUSys, "cpu0", "topology", "core_id")); err != nil {
+		t.Fatal(err)
 	}
 }

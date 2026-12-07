@@ -1046,16 +1046,15 @@ func (e *Engine) Start(id string) error {
 	if protectionEnabled(m.Spec) {
 		args = append(args, "--protection-mode")
 	}
-	if err := e.writeGuestMeminfo(m); err != nil {
+	if err := e.writeGuestVisibility(m); err != nil {
 		return fail(err)
 	}
-	args = append(args, "--meminfo-file", e.meminfoPath(id))
-	if e.VRE != nil && e.VRE.Active() {
-		if err := e.writeGuestCPUInfo(m); err != nil {
-			return fail(err)
-		}
-		args = append(args, "--cpuinfo-file", e.cpuinfoPath(id))
-	}
+	args = append(args,
+		"--meminfo-file", e.meminfoPath(id),
+		"--cpuinfo-file", e.cpuinfoPath(id),
+		"--stat-file", e.statPath(id),
+		"--cpu-sysfs-dir", e.cpuSysfsPath(id),
+	)
 	afterMount := userNSAfterMount()
 	if e.Cfg.UserNS && afterMount {
 		args = append(args, "--user-ns-host-uid", fmt.Sprint(e.guestOwner(m)))
@@ -1434,8 +1433,7 @@ func (e *Engine) UpdateResources(id string, requested proto.InstanceSpec) error 
 			if err := e.CG.UpdateLive(id, lim); err != nil {
 				return err
 			}
-			_ = e.writeGuestMeminfo(m)
-			_ = e.writeGuestCPUInfo(m)
+			_ = e.writeGuestVisibility(m)
 			return nil
 		}
 		return e.Restart(id)

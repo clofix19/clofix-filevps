@@ -124,6 +124,14 @@ func (e *Engine) cpuinfoPath(id string) string {
 	return filepath.Join(e.idir(id), "proc-cpuinfo")
 }
 
+func (e *Engine) statPath(id string) string {
+	return filepath.Join(e.idir(id), "proc-stat")
+}
+
+func (e *Engine) cpuSysfsPath(id string) string {
+	return filepath.Join(e.idir(id), "sys-cpu")
+}
+
 // ensureDiskQuota puts overlay upper/work on a loop+ext4 image sized to disk_mb
 // so guest df / shows the limit and writes past it return ENOSPC.
 // Existing guests keep their current upper until the next start, then migrate.
@@ -213,15 +221,75 @@ func migrateLegacyUpper(legacy, dest string) error {
 }
 
 func (e *Engine) writeGuestMeminfo(m *Meta) error {
-	actual := uint64(0)
-	if e.CG != nil {
-		actual = e.CG.MemoryCurrent(m.ID)
-	}
-	return vresource.WriteGuestMeminfo(e.meminfoPath(m.ID), m.Spec.RAMMB, proto.SwapLimitMB(m.Spec), actual)
+	return e.writeGuestVisibility(m)
 }
 
 func (e *Engine) writeGuestCPUInfo(m *Meta) error {
-	return vresource.WriteGuestCPUInfo(e.cpuinfoPath(m.ID), m.Spec.CPU)
+	return e.writeGuestVisibility(m)
+}
+
+func (e *Engine) writeGuestVisibility(m *Meta) error {
+	if m == nil {
+		return nil
+	}
+	in := vresource.GuestVisInput{
+		RAMMB:  m.Spec.RAMMB,
+		SwapMB: proto.SwapLimitMB(m.Spec),
+		VCPUs:  m.Spec.CPU,
+	}
+	if e.CG != nil {
+		in.ActualBytes = e.CG.MemoryCurrent(m.ID)
+	}
+	// Prefer live cgroup v2 stats when the VRE helper is available.
+	ms := vresource.CollectVPSMemStats(m.ID)
+	if ms.Current > 0 {
+		in.ActualBytes = ms.Current
+		in.ActiveAnon = ms.ActiveAnon
+		in.InactiveAnon = ms.InactiveAnon
+		in.ActiveFile = ms.ActiveFile
+		in.InactiveFile = ms.InactiveFile
+		in.File = ms.File
+		in.Anon = ms.Anon
+		in.SwapCurrent = ms.SwapCurrent
+	}
+	cs := vresource.CollectVPSCPUStats(m.ID)
+	in.UsageUsec = cs.UsageUsec
+	in.UserUsec = cs.UserUsec
+	in.SystemUsec = cs.SystemUsec
+	return vresource.WriteGuestVisibility(vresource.GuestVisPaths{
+		Meminfo: e.meminfoPath(m.ID),
+		CPUInfo: e.cpuinfoPath(m.ID),
+		Stat:    e.statPath(m.ID),
+		CPUSys:  e.cpuSysfsPath(m.ID),
+	}, in)
+}
+
+// RefreshGuestVisibility rewrites virtual ProcFS/SysFS views for running guests.
+func (e *Engine) RefreshGuestVisibility() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	ids := make([]string, 0, len(e.meta))
+	for id, m := range e.meta {
+		if m == nil {
+			continue
+		}
+		if m.State == proto.StateRunning || m.Desired == "running" {
+			ids = append(ids, id)
+		}
+	}
+	e.mu.Unlock()
+	for _, id := range ids {
+		if e.CG != nil && !e.CG.Alive(id) {
+			continue
+		}
+		m, err := e.get(id)
+		if err != nil || m == nil {
+			continue
+		}
+		_ = e.writeGuestVisibility(m)
+	}
 }
 
 func backingLoop(mnt string) string {

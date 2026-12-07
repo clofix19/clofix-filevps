@@ -194,6 +194,10 @@ func (a *Agent) capacity() scheduler.Capacity {
 	if pool := a.S3Pool.Capacity(); pool.S3Node {
 		cp.S3Node, cp.S3DiskTotal, cp.S3DiskFree = pool.S3Node, pool.S3DiskTotal, pool.S3DiskFree
 	}
+	if a.Engine != nil {
+		// Keep guest /proc+/sys views current from live cgroup stats.
+		a.Engine.RefreshGuestVisibility()
+	}
 	if a.Engine != nil && a.Engine.VRE != nil && a.Engine.VRE.Active() {
 		// Refresh cgroup actuals before snapshot so the dashboard shows live consumption.
 		a.Engine.VRE.RefreshStats()
@@ -219,6 +223,14 @@ func (a *Agent) capacity() scheduler.Capacity {
 			if !st.LastRun.IsZero() {
 				cp.VRELastOptUnix = st.LastRun.Unix()
 			}
+			adv := st.Advanced
+			cp.VREAdvEnabled = adv.Enabled
+			cp.VREAdvEfficiencyScore = adv.EfficiencyScore
+			cp.VREAdvSupportedCaps = adv.SupportedCount
+			cp.VREAdvEnabledCaps = adv.EnabledCount
+			cp.VREAdvUnsupportedCaps = adv.UnsupportedCount
+			cp.VREAdvPhysicalRAMSaved = adv.PhysicalRAMSaved
+			cp.VREAdvWorkloadProfile = adv.WorkloadProfile
 		}
 	}
 	return cp

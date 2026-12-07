@@ -82,6 +82,14 @@ type Capacity struct {
 	VREOptOverheadMs   float64 `json:"vre_opt_overhead_ms,omitempty"`
 	VRELastOptUnix     int64   `json:"vre_last_opt_unix,omitempty"`
 	VREOptEngineRSS    uint64  `json:"vre_opt_engine_rss,omitempty"`
+	// Advanced Optimization V2 (honest capability telemetry).
+	VREAdvEnabled          bool    `json:"vre_adv_enabled,omitempty"`
+	VREAdvEfficiencyScore  float64 `json:"vre_adv_efficiency_score,omitempty"`
+	VREAdvSupportedCaps    int     `json:"vre_adv_supported_caps,omitempty"`
+	VREAdvEnabledCaps      int     `json:"vre_adv_enabled_caps,omitempty"`
+	VREAdvUnsupportedCaps  int     `json:"vre_adv_unsupported_caps,omitempty"`
+	VREAdvPhysicalRAMSaved uint64  `json:"vre_adv_physical_ram_saved,omitempty"`
+	VREAdvWorkloadProfile  string  `json:"vre_adv_workload_profile,omitempty"`
 }
 
 // GPUDevice is inventory only. Placement and guest assignment are not implemented.

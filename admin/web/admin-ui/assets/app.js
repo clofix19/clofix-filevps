@@ -1006,7 +1006,16 @@ bind('backup-create','onclick',async()=>{const i=instances.find(x=>x.id===select
 bind('backups-refresh','onclick',refreshBackups);
 bind('restore-backup','onchange',()=>{populateRestoreWorkers();$('restore-run').disabled=!backups.some(b=>b.id===$('restore-backup').value&&b.state==='READY');});bind('restore-open','onclick',()=>openRestoreDialog());bind('restore-close','onclick',()=>$('restore-dialog').close());$('restore-dialog')?.addEventListener('click',e=>{if(e.target===$('restore-dialog'))$('restore-dialog').close();});
 bind('restore-run','onclick',async()=>{const backup=backups.find(b=>b.id===$('restore-backup').value),msg=$('restore-message');if(!backup){msg.textContent='Select a ready backup.';return;}if(!$('restore-ssh-key').value.trim()){msg.textContent='Enter an SSH public key for the new VPS.';return;}const spec={image:{name:'ubuntu',version:'24.04'},ram_mb:Number($('restore-ram').value),cpu:Number($('restore-cpu').value),disk_mb:Number($('restore-disk').value),swap_mb:Number($('restore-swap').value),ssh_authorized_key:$('restore-ssh-key').value.trim(),backup_id:backup.id,protection_mode:true};try{const result=await api('POST','/api/instances',{spec,worker_id:$('restore-worker').value,backup_id:backup.id});await refresh();msg.textContent=`New VPS ${result.instance.id} is provisioning from backup ${backup.id}.`;}catch(e){msg.textContent=e.message;}});
-bind('mktok','onclick',async()=>{try{const r=await api('POST','/api/enrollment-tokens',{ttl_minutes:60});$('newtok').textContent='Shown once · valid for 60 minutes\n'+r.token;}catch(e){$('newtok').textContent=e.message;}});
+bind('mktok','onclick',async()=>{
+ location.hash='workers-enroll';
+ if(typeof window.applySettingsNav==='function')window.applySettingsNav();
+ const box=$('newtok');
+ if(box)box.textContent='Creating enrollment token…';
+ try{
+  const r=await api('POST','/api/enrollment-tokens',{ttl_minutes:60});
+  if(box)box.textContent='Shown once · valid for 60 minutes\n'+r.token;
+ }catch(e){if(box)box.textContent=e.message;}
+});
 window.cfPageRefreshers=window.cfPageRefreshers||{};
 function parseStatNumber(text){
  const raw=String(text||'').replace(/,/g,'').replace(/[^\d.\-]/g,' ').trim();

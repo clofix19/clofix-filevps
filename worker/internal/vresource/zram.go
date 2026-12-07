@@ -73,12 +73,7 @@ func EnsureZRAMEngine(cfg ZRAMConfig) error {
 	if prio <= 0 {
 		prio = 100
 	}
-	if err := swap.EnsureZRAM(cfg.SizeMB); err != nil {
-		return err
-	}
-	// EnsureZRAM always uses priority 100; if custom priority requested and device active, leave as-is.
-	_ = prio
-	return nil
+	return swap.EnsureZRAMPriority(cfg.SizeMB, prio)
 }
 
 func zramActive() bool {

@@ -35,6 +35,8 @@ func RunInit(args []string) error {
 	var binds []bindMount
 	meminfo := ""
 	cpuinfo := ""
+	statFile := ""
+	cpuSysfs := ""
 	userNSHostUID := 0
 	for argStart < len(args) && args[argStart] != "--" {
 		switch args[argStart] {
@@ -65,6 +67,18 @@ func RunInit(args []string) error {
 				return errors.New("--cpuinfo-file requires a path")
 			}
 			cpuinfo = args[argStart+1]
+			argStart += 2
+		case "--stat-file":
+			if argStart+1 >= len(args) {
+				return errors.New("--stat-file requires a path")
+			}
+			statFile = args[argStart+1]
+			argStart += 2
+		case "--cpu-sysfs-dir":
+			if argStart+1 >= len(args) {
+				return errors.New("--cpu-sysfs-dir requires a path")
+			}
+			cpuSysfs = args[argStart+1]
 			argStart += 2
 		case "--bind-mount":
 			if argStart+2 >= len(args) {
@@ -104,6 +118,10 @@ func RunInit(args []string) error {
 	if err := syscall.Mount("proc", filepath.Join(root, "proc"), "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("mount /proc: %w", err)
 	}
+	if err := syscall.Mount("sysfs", filepath.Join(root, "sys"), "sysfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC|syscall.MS_RDONLY, ""); err != nil {
+		// Soft-fail on hosts that disallow sysfs in nested namespaces; CPU sysfs bind may still work on a tmpfs.
+		_ = os.MkdirAll(filepath.Join(root, "sys", "devices", "system", "cpu"), 0o755)
+	}
 	if meminfo != "" {
 		target := filepath.Join(root, "proc", "meminfo")
 		if err := syscall.Mount(meminfo, target, "", syscall.MS_BIND, ""); err != nil {
@@ -114,6 +132,22 @@ func RunInit(args []string) error {
 		target := filepath.Join(root, "proc", "cpuinfo")
 		if err := syscall.Mount(cpuinfo, target, "", syscall.MS_BIND, ""); err != nil {
 			return fmt.Errorf("bind /proc/cpuinfo: %w", err)
+		}
+	}
+	if statFile != "" {
+		target := filepath.Join(root, "proc", "stat")
+		if err := syscall.Mount(statFile, target, "", syscall.MS_BIND, ""); err != nil {
+			return fmt.Errorf("bind /proc/stat: %w", err)
+		}
+	}
+	if cpuSysfs != "" {
+		target := filepath.Join(root, "sys", "devices", "system", "cpu")
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			return fmt.Errorf("prepare /sys/devices/system/cpu: %w", err)
+		}
+		// Ensure target is a mountpoint we can overlay (bind over sysfs cpu dir).
+		if err := syscall.Mount(cpuSysfs, target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+			return fmt.Errorf("bind /sys/devices/system/cpu: %w", err)
 		}
 	}
 	if kmsg := filepath.Join(root, "proc", "kmsg"); fileExists(kmsg) {

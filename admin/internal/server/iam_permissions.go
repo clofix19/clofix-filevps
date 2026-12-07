@@ -17,6 +17,7 @@ func iamPermissionDetails() map[string]iamPermissionDetail {
 	}{
 		"instances":      {"FileVPS", "VPS inventory, details and logs. Manage covers creation, resource changes, start, stop, restart, retry and deletion; includes legacy backup access.", "Compute"},
 		"workers":        {"Workers", "Worker inventory and capacity. Manage covers enrollment tokens, activation, draining and revocation.", "Compute"},
+		"vre":            {"Virtual Resource Engine", "vRAM/vCPU pools, ZRAM, automatic and Advanced Optimization V2. Manage covers settings apply, optimization policy, Optimize Now and advanced capability flags. Admin-only on the console.", "Compute"},
 		"managed-apps":   {"Managed Apps", "Persistent Quick Apps and deployment status. Manage covers deployment, credentials, start, stop, restart and deletion.", "Compute"},
 		"docker":         {"Docker", "Host Docker Engine product: containers, images, Compose, Quick Apps, networks, volumes, registries, deployments, backups and security scans. Manage covers lifecycle and engine administration. Tenants never receive docker.sock.", "Compute"},
 		"applications":   {"Applications · Jobs & Functions", "Applications, runtimes, run history, logs and output files. Manage also covers execution, cancellation, secrets, schedules, webhooks, versions and rollback.", "Compute"},

@@ -127,8 +127,13 @@
           </div>
           <div class="panel settings-section" id="workers-enroll" data-settings-panel aria-labelledby="workers-heading-enroll" hidden>
             <h2 id="workers-heading-enroll" tabindex="-1">Enrollment</h2>
-            <div class="muted" style="font-size:11px">Enrollment token · valid for 60 minutes. After license + admin are up, put the token in <code>deploy/worker/.env</code>, run <code>./deploy/worker/build-worker.sh deb</code> then <code>./deploy/worker/push-join-worker.sh</code>.</div>
-            <pre id="newtok" class="code"></pre>
+            <p class="muted">Click <strong>＋ Enroll worker</strong> to mint a one-time token (60 minutes). Local Compose worker is usually already enrolled — use this for a new host.</p>
+            <div class="muted" style="font-size:11px;margin:.5rem 0">
+              <div><strong>Local Compose</strong></div>
+              <code>curl -s http://localhost:8080/api/ca.pem -o /tmp/ca.pem && docker compose cp /tmp/ca.pem worker:/tmp/ca.pem && docker compose exec -it worker clofix-worker enroll --controller https://admin:8443 --ca /tmp/ca.pem</code>
+              <div style="margin-top:.5rem"><strong>Remote Linux</strong> — put the token in <code>deploy/worker/.env</code>, then <code>./deploy/worker/build-worker.sh deb</code> and <code>./deploy/worker/push-join-worker.sh</code>.</div>
+            </div>
+            <pre id="newtok" class="code">No token yet. Click ＋ Enroll worker.</pre>
           </div>
         </div>
       </div>
