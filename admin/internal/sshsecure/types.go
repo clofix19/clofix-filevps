@@ -32,10 +32,15 @@ const (
 
 	DefaultOTPTTL       = 2 * time.Minute
 	DefaultChallengeTTL = 5 * time.Minute
-	DefaultSessionTTL   = 8 * time.Hour
-	DefaultIdleTTL      = 30 * time.Minute
+	DefaultSessionTTL   = 8 * time.Hour // safety ceiling; ConnectX does not hard-kill active shells by wall clock
+	DefaultIdleTTL      = 15 * time.Minute
 	MaxOTPAttempts      = 3
 	OTPDigits           = 6
+
+	// ConnectX OTP policy (CISP): 8 digits, 5 minutes, max 5 attempts.
+	ConnectXOTPDigits  = 8
+	ConnectXOTPTTL     = 5 * time.Minute
+	ConnectXMaxAttempts = 5
 )
 
 // Challenge is a pending SSH authentication after primary key/password success.
@@ -81,9 +86,12 @@ type Session struct {
 	IdleExpiresAt  time.Time  `json:"idle_expires_at"`
 	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
 	RevokeReason   string     `json:"revoke_reason,omitempty"`
+	// ConnectX / Zero Trust extras
+	AccessMinutes  int        `json:"access_minutes,omitempty"`   // JIT window used
+	RelaySessionID string     `json:"relay_session_id,omitempty"` // live tunnel for kill switch
 }
 
-// AccessEvent is a security audit row (never contains plaintext OTP).
+// AccessEvent is a security audit row (never contains plaintext OTP/passwords).
 type AccessEvent struct {
 	ID          int64     `json:"id"`
 	At          time.Time `json:"at"`
@@ -96,6 +104,8 @@ type AccessEvent struct {
 	Result      string    `json:"result"`
 	SourceIP    string    `json:"source_ip,omitempty"`
 	Detail      string    `json:"detail,omitempty"`
+	PrevHash    string    `json:"prev_hash,omitempty"`
+	EventHash   string    `json:"event_hash,omitempty"`
 }
 
 // PublicChallenge is a dashboard-safe view (no OTP material).

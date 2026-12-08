@@ -56,10 +56,35 @@
   }
 
   let access = false;
+  let filesCollapsed = false;
+
+  function syncFilesToggleUI() {
+    const ws = $('vps-term-workspace');
+    const panel = $('vps-files');
+    const toggle = $('vps-files-toggle');
+    if (ws) {
+      ws.classList.add('has-files');
+      ws.classList.toggle('files-collapsed', filesCollapsed);
+    }
+    if (panel) {
+      panel.hidden = filesCollapsed;
+      panel.classList.toggle('is-locked', !access);
+    }
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', filesCollapsed ? 'false' : 'true');
+      toggle.classList.toggle('is-collapsed', filesCollapsed);
+      toggle.title = filesCollapsed ? 'Show Files' : 'Hide Files';
+    }
+  }
+
+  function setFilesCollapsed(on) {
+    filesCollapsed = !!on;
+    syncFilesToggleUI();
+    window.dispatchEvent(new Event('resize'));
+  }
 
   function setWorkspaceLayout() {
-    const ws = document.querySelector('.vps-term-workspace');
-    if (ws) ws.classList.toggle('has-files', !!access);
+    syncFilesToggleUI();
   }
 
   function findEntry(rel) {
@@ -87,6 +112,7 @@
     };
     set('vps-files-dl', isFile);
     set('vps-files-edit', isFile);
+    set('vps-files-rename', has);
     set('vps-files-move', has);
     set('vps-files-del', has);
     set('vps-files-open', isFolder);
@@ -138,10 +164,24 @@
           refresh();
         } else if (entry.kind === 'file') openEditor(entry.path);
       };
+      row.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        setSelected(entry.path);
+        showContextMenu(ev.clientX, ev.clientY, entry);
+      };
       row.onkeydown = (ev) => {
         if (ev.key === 'Enter') {
           ev.preventDefault();
           row.ondblclick();
+        } else if (ev.key === 'F2') {
+          ev.preventDefault();
+          setSelected(entry.path);
+          renameEntry(entry.path, entry.kind === 'folder');
+        } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+          if (ev.key === 'Backspace' && !ev.metaKey && !ev.ctrlKey) return;
+          ev.preventDefault();
+          setSelected(entry.path);
+          del(entry.path, entry.kind === 'folder');
         }
       };
       frag.appendChild(row);
@@ -227,11 +267,50 @@
     }
   }
 
+  function parentDir(rel) {
+    const parts = String(rel || '').split('/').filter(Boolean);
+    parts.pop();
+    return parts.join('/');
+  }
+
+  function baseName(rel) {
+    const parts = String(rel || '').split('/').filter(Boolean);
+    return parts[parts.length - 1] || '';
+  }
+
+  async function renameEntry(from, folder) {
+    const current = baseName(from);
+    const name = await window.cfPrompt(folder ? 'New folder name' : 'New file name', current, {
+      title: folder ? 'Rename folder' : 'Rename file',
+      label: 'Name',
+      confirm: 'Rename',
+    });
+    if (!name) return;
+    const clean = String(name).trim().replace(/^\/+|\/+$/g, '');
+    if (!clean || clean.includes('/') || clean.includes('\\') || clean.includes('..')) {
+      msg('Invalid name. Use a single name without / or ..');
+      return;
+    }
+    if (clean === current) return;
+    const dest = parentDir(from) ? parentDir(from) + '/' + clean : clean;
+    try {
+      await api('POST', `/api/instances/${id()}/move`, { from, to: dest, folder: !!folder });
+      msg((folder ? 'Folder' : 'File') + ' renamed.');
+      selected = dest;
+      listCache = Object.create(null);
+      await refresh({ force: true });
+      setSelected(dest);
+    } catch (e) {
+      msg(e.message);
+    }
+  }
+
   async function moveEntry(from, folder) {
     const to = await window.cfPrompt('Destination path (relative to /)', from, {
-      title: 'Move / rename',
+      title: folder ? 'Move folder' : 'Move file',
       label: folder ? 'New folder path' : 'New file path',
       confirm: 'Move',
+      hint: 'Example: etc/nginx/app.conf or tmp/backup',
     });
     if (!to) return;
     try {
@@ -243,6 +322,56 @@
     } catch (e) {
       msg(e.message);
     }
+  }
+
+  function hideContextMenu() {
+    const menu = $('vps-files-menu');
+    if (menu) menu.hidden = true;
+  }
+
+  function showContextMenu(x, y, entry) {
+    let menu = $('vps-files-menu');
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'vps-files-menu';
+      menu.className = 'vps-fe-menu';
+      menu.hidden = true;
+      menu.setAttribute('role', 'menu');
+      document.body.appendChild(menu);
+      document.addEventListener('click', hideContextMenu);
+      window.addEventListener('blur', hideContextMenu);
+      window.addEventListener('resize', hideContextMenu);
+    }
+    const items = [];
+    if (entry.kind === 'folder') items.push(['Open', () => { path = entry.path; selected = ''; refresh(); }]);
+    if (entry.kind === 'file') {
+      items.push(['Download', () => download(entry.path)]);
+      items.push(['Edit', () => openEditor(entry.path)]);
+    }
+    items.push(['Rename', () => renameEntry(entry.path, entry.kind === 'folder')]);
+    items.push(['Move…', () => moveEntry(entry.path, entry.kind === 'folder')]);
+    if (entry.kind === 'folder') items.push(['Zip', () => zip(entry.path)]);
+    items.push(['Delete', () => del(entry.path, entry.kind === 'folder')]);
+    menu.replaceChildren();
+    items.forEach(([label, action]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'vps-fe-menu-item' + (label === 'Delete' ? ' danger' : '');
+      btn.textContent = label;
+      btn.setAttribute('role', 'menuitem');
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        hideContextMenu();
+        action();
+      };
+      menu.appendChild(btn);
+    });
+    menu.hidden = false;
+    const pad = 8;
+    const mw = menu.offsetWidth || 160;
+    const mh = menu.offsetHeight || 180;
+    menu.style.left = Math.min(x, window.innerWidth - mw - pad) + 'px';
+    menu.style.top = Math.min(y, window.innerHeight - mh - pad) + 'px';
   }
 
   async function openEditor(rel) {
@@ -362,6 +491,8 @@
   function wire() {
     if ($('vps-files')?.dataset.wired === '1') return;
     if ($('vps-files')) $('vps-files').dataset.wired = '1';
+    $('vps-files-toggle')?.addEventListener('click', () => setFilesCollapsed(!filesCollapsed));
+    $('vps-files-hide')?.addEventListener('click', () => setFilesCollapsed(true));
     $('vps-files-refresh')?.addEventListener('click', () => refresh({ force: true }));
     $('vps-files-up')?.addEventListener('click', () => {
       path = path.split('/').slice(0, -1).join('/');
@@ -447,6 +578,11 @@
       const e = selectedOrWarn();
       if (!e || e.kind !== 'file') return;
       openEditor(e.path);
+    });
+    $('vps-files-rename')?.addEventListener('click', () => {
+      const e = selectedOrWarn();
+      if (!e) return;
+      renameEntry(e.path, e.kind === 'folder');
     });
     $('vps-files-move')?.addEventListener('click', () => {
       const e = selectedOrWarn();
@@ -535,15 +671,19 @@
   window.setVPSFilesAccess = function setVPSFilesAccess(on) {
     wire();
     access = !!on;
-    const panel = $('vps-files');
-    if (panel) panel.hidden = !access;
     setWorkspaceLayout();
     if (!access) {
       entries = [];
       selected = '';
       listCache = Object.create(null);
       const list = $('vps-files-list');
-      if (list) list.replaceChildren();
+      if (list) {
+        list.replaceChildren();
+        const empty = document.createElement('div');
+        empty.className = 'vps-fe-empty muted';
+        empty.textContent = 'Connect the shell to browse files.';
+        list.append(empty);
+      }
       msg('');
       return;
     }
@@ -560,11 +700,7 @@
   window.refreshVPSFiles = function refreshVPSFiles(inst) {
     wire();
     setWorkspaceLayout();
-    if (!access) {
-      const panel = $('vps-files');
-      if (panel) panel.hidden = true;
-      return;
-    }
+    if (!access) return;
     const next = (inst && inst.id) || id();
     if (!next) return;
     if (bound !== next) {
@@ -581,6 +717,9 @@
     window.setVPSFilesAccess(false);
   });
   window.addEventListener('hashchange', () => {
-    if (location.hash === '#detail-terminal' && access) refresh();
+    if (location.hash === '#detail-terminal') {
+      setWorkspaceLayout();
+      if (access) refresh();
+    }
   });
 })();

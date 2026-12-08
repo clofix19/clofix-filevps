@@ -100,6 +100,35 @@ func TestKubernetesProvisioningAndKubeconfig(t *testing.T) {
 	}
 }
 
+func TestKubernetesLabKubeconfigRejected(t *testing.T) {
+	s, memory := newSrv(t)
+	memory.UpsertWorker(kubernetesWorkerFixture())
+	body := `{"name":"lab","version":"1.31","infrastructure_mode":"dedicated","node_count":1,"cpu":1,"ram_mb":2048,"disk_mb":10240}`
+	response := do(s.AdminHandler(), "POST", "/api/v1/kubernetes/clusters", body, tok)
+	if response.Code != 202 {
+		t.Fatalf("create: %d %s", response.Code, response.Body.String())
+	}
+	var created struct {
+		Cluster struct {
+			ID string `json:"id"`
+		} `json:"cluster"`
+		JobID string `json:"job_id"`
+	}
+	if json.Unmarshal(response.Body.Bytes(), &created) != nil {
+		t.Fatal(response.Body.String())
+	}
+	ops, _ := s.kubernetesHeartbeat("wrk-k8s", nil, nil)
+	if len(ops) != 1 {
+		t.Fatalf("dispatch: %+v", ops)
+	}
+	resultData, _ := json.Marshal(map[string]string{"kubeconfig": "apiVersion: v1\nkind: Config\nusers:\n- name: admin\n  user:\n    token: fake-cks-token\n", "api_endpoint": "https://192.0.2.40:6443", "join_token": "fake.token", "join_hash": "sha256:deadbeef"})
+	s.kubernetesHeartbeat("wrk-k8s", []k8s.Result{{JobID: created.JobID, ClusterID: created.Cluster.ID, State: "SUCCEEDED", Progress: 100, Data: resultData}}, nil)
+	kube := do(s.AdminHandler(), "GET", "/api/v1/kubernetes/clusters/"+created.Cluster.ID+"/kubeconfig", "", tok)
+	if kube.Code != 409 || !strings.Contains(kube.Body.String(), "Lab CKS") || strings.Contains(kube.Body.String(), "fake-cks-token") {
+		t.Fatalf("lab kubeconfig must be rejected without leaking stub token: %d %s", kube.Code, kube.Body.String())
+	}
+}
+
 func TestKubernetesTenantIsolation(t *testing.T) {
 	s, memory := newSrv(t)
 	memory.UpsertWorker(kubernetesWorkerFixture())

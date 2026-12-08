@@ -446,7 +446,8 @@ func (m *Manager) fakeInit(op k8s.Operation) k8s.Result {
 	if op.Spec.AdvertiseAddress != "" {
 		endpoint = "https://" + op.Spec.AdvertiseAddress + ":6443"
 	}
-	kubeconfig := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- cluster:\n    server: %s\n    insecure-skip-tls-verify: true\n  name: %s\ncontexts:\n- context:\n    cluster: %s\n    user: admin\n  name: %s\ncurrent-context: %s\nusers:\n- name: admin\n  user:\n    token: fake-cks-token\n", endpoint, op.Spec.ID, op.Spec.ID, op.Spec.ID, op.Spec.ID)
+	// Lab executor only — not a real kube-apiserver credential. Admin refuses download of lab stubs.
+	kubeconfig := fmt.Sprintf("apiVersion: v1\nkind: Config\nclusters:\n- cluster:\n    server: %s\n    insecure-skip-tls-verify: true\n  name: %s\ncontexts:\n- context:\n    cluster: %s\n    user: admin\n  name: %s\ncurrent-context: %s\nusers:\n- name: admin\n  user:\n    token: cks-lab-stub.not-a-credential\n", endpoint, op.Spec.ID, op.Spec.ID, op.Spec.ID, op.Spec.ID)
 	inv := k8s.Inventory{Namespaces: []string{"default", "kube-system"}, Pods: []k8s.Pod{{Name: "coredns-0", Namespace: "kube-system", Phase: "Running", Node: op.NodeID}}, Deployments: []k8s.Workload{{Name: "coredns", Namespace: "kube-system", Kind: "Deployment", Replicas: 1, Ready: 1}}, Services: []k8s.Workload{{Name: "kubernetes", Namespace: "default", Kind: "Service"}}}
 	m.Lock()
 	m.records[op.Spec.ID] = record{Spec: op.Spec, NodeID: op.NodeID, Role: k8s.RoleControlPlane, State: k8s.StateRunning, Kubeconfig: kubeconfig, APIEndpoint: endpoint, Inventory: inv}
@@ -456,9 +457,9 @@ func (m *Manager) fakeInit(op k8s.Operation) k8s.Result {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	payload := map[string]string{"kubeconfig": kubeconfig, "api_endpoint": endpoint, "join_token": "fake.token", "join_hash": "sha256:deadbeef", "control_plane_endpoint": host}
+	payload := map[string]string{"kubeconfig": kubeconfig, "api_endpoint": endpoint, "join_token": "cks.lab.local.invalid", "join_hash": "sha256:cks-lab-stub", "control_plane_endpoint": host}
 	if op.Spec.HA {
-		payload["join_certificate_key"] = "fake-certificate-key"
+		payload["join_certificate_key"] = "cks-lab-stub-certificate-key"
 	}
 	data, _ := json.Marshal(payload)
 	return k8s.Result{JobID: op.JobID, ClusterID: op.ClusterID, NodeID: op.NodeID, State: "SUCCEEDED", Progress: 100, Data: data, At: time.Now().UTC()}
@@ -655,6 +656,7 @@ func (m *Manager) fakeScale(op k8s.Operation) k8s.Result {
 	m.records[op.Spec.ID] = rec
 	inv := rec.Inventory
 	m.Unlock()
+	_ = m.persist()
 	data, _ := json.Marshal(inv)
 	return k8s.Result{JobID: op.JobID, ClusterID: op.ClusterID, NodeID: op.NodeID, State: "SUCCEEDED", Progress: 100, Data: data, At: time.Now().UTC()}
 }

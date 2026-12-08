@@ -5,14 +5,14 @@
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="VPS sections">
       <a href="#detail-overview" data-settings-link aria-controls="detail-overview" aria-current="location"><strong>Overview</strong><span>Usage, metadata and actions</span></a>
-      <a href="#detail-terminal" data-settings-link aria-controls="detail-terminal"><strong>Terminal</strong><span>In-browser shell (PEM or PAM)</span></a>
+      <a href="#detail-terminal" data-settings-link aria-controls="detail-terminal"><strong>Terminal</strong><span>Shell + files console</span></a>
       <a href="#detail-resources" data-settings-link aria-controls="detail-resources"><strong>Resources</strong><span>RAM, CPU, disk and swap</span></a>
-      <a href="#detail-access" data-settings-link aria-controls="detail-access"><strong>Access</strong><span>SSH login and root password</span></a>
-      <a href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure"><strong>Secure SSH</strong><span>OTP challenges and admin sessions</span></a>
+      <a href="#detail-access" data-settings-link aria-controls="detail-access"><strong>Access</strong><span>VPS name · ConnectX</span></a>
+      <a href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure"><strong>ConnectX</strong><span>Pairing keys, OTP, sessions</span></a>
       <a href="#detail-stateguard" data-settings-link aria-controls="detail-stateguard"><strong>StateGuard</strong><span>Trusted state · capture · diff</span></a>
       <a href="#detail-services" data-settings-link aria-controls="detail-services"><strong>Services</strong><span>Installed application processes</span></a>
       <a href="#detail-backups" data-settings-link aria-controls="detail-backups"><strong>Backups</strong><span>Snapshots of this VPS</span></a>
-      <a href="#detail-security" data-settings-link aria-controls="detail-security"><strong>Security</strong><span>Protection and SSH</span></a>
+      <a href="#detail-security" data-settings-link aria-controls="detail-security"><strong>Security</strong><span>Protection · shell block · quarantine</span></a>
       <a href="#detail-ports" data-settings-link aria-controls="detail-ports"><strong>Networking</strong><span>Port maps and security group</span></a>
     </nav>
     <div class="settings-content">
@@ -155,84 +155,102 @@
       <div class="panel settings-section" id="detail-terminal" data-settings-panel aria-labelledby="detail-heading-terminal" hidden>
         <div class="section-head vps-term-head">
           <div>
-            <p class="eyebrow">VPS Shell</p>
-            <h2 id="detail-heading-terminal" tabindex="-1">Terminal</h2>
-            <p id="vps-term-sub">Interactive root shell in the browser (PEM or PAM).</p>
+            <p class="eyebrow">VPS Console</p>
+            <h2 id="detail-heading-terminal" tabindex="-1">Terminal &amp; Files</h2>
+            <p id="vps-term-sub">One console: root shell on the left, filesystem on the right. Connect with root password.</p>
           </div>
           <div class="inline-fields vps-term-head-actions">
-            <span class="badge" id="vps-term-auth-badge">Auth</span>
+            <span class="badge" id="vps-term-auth-badge">Password</span>
             <span class="badge RUNNING" id="vps-term-live-badge" hidden>Live</span>
             <button class="danger" id="vps-term-exit" type="button" hidden title="Close the shell session">Exit</button>
           </div>
         </div>
-        <div class="vps-term-workspace">
-          <div class="vps-term-main">
+        <div class="cx-login-banner" id="vps-term-login-banner" role="note">
+          <p class="cx-login-banner-title" id="vps-term-banner-title">Client</p>
+          <p class="cx-client-usage" id="vps-term-config-cf"><code>clofix &lt;key&gt;</code> — paste the ConnectX pairing key, then enter the dashboard OTP.</p>
+        </div>
+        <div class="vps-term-workspace has-files" id="vps-term-workspace">
+          <div class="vps-term-main vps-console-pane">
+            <div class="vps-console-pane-label">
+              <span>Shell</span>
+              <div class="cks-term-cmdbar">
+                <button type="button" class="vps-files-toggle" id="vps-files-toggle" title="Show or hide Files" aria-pressed="true" aria-controls="vps-files" aria-label="Toggle Files explorer">
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
+                </button>
+                <span class="muted" id="vps-term-pane-note">root@guest</span>
+              </div>
+            </div>
             <div id="vps-term-login" class="vps-term-login">
-              <div class="vps-term-method" role="group" aria-label="Login method">
-                <button type="button" class="vps-term-method-btn is-active" id="vps-term-method-pem" data-method="pem" aria-pressed="true">PEM key</button>
-                <button type="button" class="vps-term-method-btn" id="vps-term-method-password" data-method="password" aria-pressed="false">PAM password</button>
-                <input type="hidden" id="vps-term-method" value="pem">
-              </div>
-              <p class="muted vps-term-hint" id="vps-term-hint">Use the private PEM downloaded when this VPS was created.</p>
-              <div class="vps-term-card" id="vps-term-pem-wrap">
-                <div class="form-field">
-                  <label for="vps-term-pem-file">Private key file</label>
-                  <input id="vps-term-pem-file" type="file" accept=".pem,.key,.txt,text/plain" autocomplete="off">
-                </div>
-                <div class="form-field">
-                  <label for="vps-term-pem">Paste private PEM</label>
-                  <textarea id="vps-term-pem" rows="6" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autocomplete="off" spellcheck="false"></textarea>
-                </div>
-                <p class="muted">Encrypted PEMs are not supported here. CloFix never stores the private key.</p>
-              </div>
-              <div class="vps-term-card" id="vps-term-password-wrap" hidden>
-                <div class="form-field">
-                  <label for="vps-term-password">Root password</label>
-                  <div class="password-field">
-                    <input id="vps-term-password" type="password" name="vps-term-root-password" autocomplete="off" minlength="8" maxlength="128" placeholder="Root PAM password">
-                    <button type="button" class="password-toggle" data-password-toggle="vps-term-password" aria-label="Show password" title="Show password">👁</button>
+              <input type="hidden" id="vps-term-method" value="password">
+              <div class="vps-term-gate">
+                <p class="vps-term-gate-kicker">Authenticate</p>
+                <h3 class="vps-term-gate-title">Root password</h3>
+                <p class="muted vps-term-hint" id="vps-term-hint">Enter the VPS root password to open the live shell. Files unlock after connect.</p>
+                <div class="vps-term-card" id="vps-term-password-wrap">
+                  <div class="form-field">
+                    <label for="vps-term-password">Password</label>
+                    <div class="password-field">
+                      <input id="vps-term-password" type="password" name="vps-term-root-password" autocomplete="off" minlength="8" maxlength="128" placeholder="Root password">
+                      <button type="button" class="password-toggle" data-password-toggle="vps-term-password" aria-label="Show password" title="Show password">👁</button>
+                    </div>
+                  </div>
+                  <div class="vps-term-actions">
+                    <button class="primary" id="vps-term-connect" type="button">Connect shell</button>
+                    <span class="message" id="vps-term-message" role="status"></span>
                   </div>
                 </div>
-                <p class="muted">PAM password auth must be enabled on this VPS (Access → Root password).</p>
+                <div class="vps-term-card vps-term-card-secondary">
+                  <p class="muted" style="margin:0" id="password-auth-status">Set or reset the guest root password under <a href="#detail-access" data-settings-link aria-controls="detail-access">Access</a>.</p>
+                </div>
               </div>
-              <div class="vps-term-actions">
-                <button class="primary" id="vps-term-connect" type="button">Connect</button>
-                <span class="message" id="vps-term-message" role="status"></span>
+              <div id="vps-term-pem-wrap" hidden>
+                <textarea id="vps-term-pem" hidden></textarea>
+                <input id="vps-term-pem-file" type="file" hidden>
               </div>
             </div>
             <div id="vps-term-screen" class="vps-term-screen" hidden>
               <div id="vps-term-xterm" class="vps-term-xterm" role="application" aria-label="VPS terminal"></div>
             </div>
           </div>
-          <aside class="vps-files" id="vps-files" aria-label="VPS filesystem" hidden>
-            <div class="vps-files-head">
-              <strong>Files</strong>
+          <aside class="vps-files vps-console-pane is-locked" id="vps-files" aria-label="VPS filesystem">
+            <div class="vps-console-pane-label">
+              <span>Files</span>
               <span class="muted" id="vps-files-path" title="/">/</span>
+              <button type="button" class="vps-files-toggle is-panel" id="vps-files-hide" title="Hide Files" aria-label="Hide Files explorer">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+              </button>
             </div>
-            <div class="vps-files-toolbar" role="toolbar" aria-label="File actions">
-              <button class="vps-fe-btn" type="button" id="vps-files-up" title="Up">↑</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-refresh" title="Refresh">↻</button>
-              <span class="vps-fe-sep" aria-hidden="true"></span>
-              <button class="vps-fe-btn" type="button" id="vps-files-mkdir" title="New folder">+Dir</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-mkfile" title="New file">+File</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-upload" title="Upload files">↑ Up</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-upload-folder" title="Upload folder">↑ Dir</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-zip" title="Zip current or selected folder">Zip</button>
-              <input id="vps-files-input" type="file" multiple hidden>
-              <input id="vps-files-folder-input" type="file" webkitdirectory directory multiple hidden>
+            <div class="vps-files-lock" id="vps-files-lock" aria-live="polite">
+              <strong>Files unlock after Connect</strong>
+              <p class="muted">Browse, edit, and upload once the root shell session is live.</p>
             </div>
-            <div class="vps-files-selbar" role="toolbar" aria-label="Selection actions">
-              <button class="vps-fe-btn" type="button" id="vps-files-open" disabled title="Open folder">Open</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-dl" disabled title="Download file">Get</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-edit" disabled title="Edit text file">Edit</button>
-              <button class="vps-fe-btn" type="button" id="vps-files-move" disabled title="Move / rename">Mv</button>
-              <button class="vps-fe-btn danger" type="button" id="vps-files-del" disabled title="Delete">Del</button>
+            <div class="vps-files-body" id="vps-files-body">
+              <div class="vps-files-toolbar" role="toolbar" aria-label="File actions">
+                <button class="vps-fe-btn" type="button" id="vps-files-up" title="Up">↑</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-refresh" title="Refresh">↻</button>
+                <span class="vps-fe-sep" aria-hidden="true"></span>
+                <button class="vps-fe-btn" type="button" id="vps-files-mkdir" title="New folder">+Dir</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-mkfile" title="New file">+File</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-upload" title="Upload files">↑ Up</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-upload-folder" title="Upload folder">↑ Dir</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-zip" title="Zip current or selected folder">Zip</button>
+                <input id="vps-files-input" type="file" multiple hidden>
+                <input id="vps-files-folder-input" type="file" webkitdirectory directory multiple hidden>
+              </div>
+              <div class="vps-files-selbar" role="toolbar" aria-label="Selection actions">
+                <button class="vps-fe-btn" type="button" id="vps-files-open" disabled title="Open folder">Open</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-dl" disabled title="Download file">Get</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-edit" disabled title="Edit text file">Edit</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-rename" disabled title="Rename file or folder">Rename</button>
+                <button class="vps-fe-btn" type="button" id="vps-files-move" disabled title="Move to another path">Move</button>
+                <button class="vps-fe-btn danger" type="button" id="vps-files-del" disabled title="Delete">Del</button>
+              </div>
+              <div class="vps-files-drop" id="vps-files-drop">
+                <div class="vps-fe-list" id="vps-files-list" role="listbox" aria-label="Directory listing"></div>
+                <div class="vps-fe-drop-hint" id="vps-files-drop-hint" hidden>Drop files or folders to upload here</div>
+              </div>
+              <div class="message" id="vps-files-message" role="status"></div>
             </div>
-            <div class="vps-files-drop" id="vps-files-drop">
-              <div class="vps-fe-list" id="vps-files-list" role="listbox" aria-label="Directory listing"></div>
-              <div class="vps-fe-drop-hint" id="vps-files-drop-hint" hidden>Drop files or folders to upload here</div>
-            </div>
-            <div class="message" id="vps-files-message" role="status"></div>
           </aside>
         </div>
         <dialog class="terminal-dialog" id="vps-files-editor-dialog">
@@ -256,51 +274,319 @@
       </div>
       <div class="panel settings-section" id="detail-access" data-settings-panel aria-labelledby="detail-heading-access" hidden>
         <h2 id="detail-heading-access" tabindex="-1">Access</h2>
-        <div class="section-head"><div><p class="eyebrow">VPS Login Console</p><h2>SSH login</h2><p>Connect from your Mac Terminal while the VPS is running. Browser Terminal is under the Terminal menu.</p></div><button class="primary" id="terminal-open-details" type="button">Open browser Terminal</button></div>
-        <p class="muted" id="terminal-inline-label">Host SSH (password)</p>
-        <div class="copyable-row">
-          <code class="terminal-command" id="terminal-inline-command">ssh -p PORT root@localhost</code>
-          <button class="secondary small-btn" type="button" id="terminal-inline-copy" data-copy-from="terminal-inline-command">Copy</button>
-        </div>
-        <p class="muted" id="terminal-inline-pem-label" hidden>Host SSH (PEM)</p>
-        <div class="copyable-row" id="terminal-inline-pem-row" hidden>
-          <code class="terminal-command" id="terminal-inline-pem-command"></code>
-          <button class="secondary small-btn" type="button" id="terminal-inline-pem-copy" data-copy-from="terminal-inline-pem-command">Copy</button>
-        </div>
-        <p class="muted" id="terminal-inline-help">For PAM password login, Mac Terminal must disable your default SSH keys or it will fail publickey first. Use the password command above, then enter the root password from Access.</p>
+        <div class="section-head"><div><p class="eyebrow">CloFix ConnectX</p><h2>No public SSH</h2><p>Shell access is ConnectX only. Open <a href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure">ConnectX</a>, generate a pairing key (<code>CF-…C9X1</code>), run <code>clofix</code>, then enter the dashboard OTP.</p></div><a class="primary" href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure" style="display:inline-flex;align-items:center;text-decoration:none">Open ConnectX</a></div>
+        <p class="muted" id="terminal-inline-help">There is no <code>ssh root@…</code> path for this VPS. Browser Terminal (if enabled) is separate under Terminal.</p>
         <div class="message" id="terminal-inline-message"></div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Root password</h3><p>Set or reset the guest <code>root</code> password used by browser Terminal. Applied on the VPS by the worker. CloFix does not store the plaintext.</p></div></div>
+          <form class="inline-fields" id="password-form">
+            <label>New root password
+              <div class="password-field">
+                <input class="field" id="detail-root-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+                <button type="button" class="password-toggle" data-password-toggle="detail-root-password" aria-label="Show password" title="Show password">👁</button>
+              </div>
+            </label>
+            <button class="secondary" id="password-save" type="submit">Save password</button>
+          </form>
+          <div class="message" id="password-message"></div>
+        </div>
         <div class="security-setting"><div class="section-head"><div><h3>VPS name</h3><p>Shown in the instances list. Also used as the guest hostname after the next restart.</p></div></div><form class="inline-fields" id="hostname-form"><label>Name<input class="field" id="detail-hostname" maxlength="63" pattern="[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" placeholder="web-prod" required></label><button class="secondary" id="hostname-save" type="submit">Save name</button></form><div class="message" id="hostname-message"></div></div>
-        <div class="security-setting"><div class="section-head"><div><h3>Root password</h3><p id="password-auth-status">PAM password login is off unless enabled at create or here.</p></div></div><form class="inline-fields" id="password-form"><label>New root password<div class="password-field"><input class="field" id="detail-root-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><button type="button" class="password-toggle" data-password-toggle="detail-root-password" aria-label="Show password" title="Show password">👁</button></div></label><button class="secondary" id="password-save" type="submit">Update password</button></form><div class="message" id="password-message"></div></div>
       </div>
       <div class="panel settings-section" id="detail-ssh-secure" data-settings-panel aria-labelledby="detail-heading-ssh-secure" hidden>
-        <div class="section-head"><div><p class="eyebrow">CloFix Secure Access</p><h2 id="detail-heading-ssh-secure" tabindex="-1">Secure SSH Access</h2><p>Primary SSH key or password, then a single-use dashboard OTP. Administrative write access is granted only after OTP verification.</p></div><span id="ssh-secure-badge" class="badge">OTP Required</span></div>
+        <div class="section-head"><div><p class="eyebrow">CloFix Secure Access</p><h2 id="detail-heading-ssh-secure" tabindex="-1">ConnectX</h2><p>Remote shell via pairing key + dashboard OTP (no public SSH).</p></div><span id="ssh-secure-badge" class="badge">OTP Required</span></div>
+        <div class="cx-login-banner" id="ssh-secure-login-banner" role="note">
+          <p class="cx-login-banner-title" id="ssh-secure-banner-title">Client</p>
+          <p class="cx-client-usage" id="ssh-secure-config-cf"><code>clofix &lt;key&gt;</code> — paste the pairing key, then Generate OTP here and enter it in the client.</p>
+        </div>
         <p class="muted" id="ssh-secure-status">Loading…</p>
         <div class="copyable-row">
           <code class="terminal-command" id="ssh-secure-connection"></code>
           <button class="secondary small-btn" type="button" id="ssh-secure-connection-copy" data-copy-from="ssh-secure-connection">Copy</button>
         </div>
         <div class="inline-fields"><button class="secondary" id="ssh-secure-toggle" type="button">Disable Secure SSH</button><span class="message" id="ssh-secure-toggle-message" role="status"></span></div>
-        <div class="security-setting">
-          <div class="section-head"><div><h3>Pending SSH authentication</h3><p>Select a live challenge, then Generate SSH OTP (2 minutes, single use). Enter the OTP in your SSH client.</p></div></div>
-          <div class="table-wrap"><table id="ssh-secure-pending"></table></div>
-          <div class="inline-fields" style="margin-top:8px"><button class="primary" id="ssh-secure-otp-btn" type="button" disabled>Generate SSH OTP</button><button class="secondary" id="ssh-secure-otp-copy" type="button" hidden data-copy-from="ssh-secure-otp-value">Copy OTP</button><span class="message" id="ssh-secure-otp-message" role="status" aria-live="polite"></span></div>
-          <p class="muted" id="ssh-secure-otp-countdown" hidden></p>
-          <div class="copyable-row" id="ssh-secure-otp-row" hidden>
-            <code class="terminal-command" id="ssh-secure-otp-value"></code>
+
+        <nav class="cx-tabs" id="ssh-secure-tabs" role="tablist" aria-label="ConnectX sections">
+          <button type="button" class="cx-tab" role="tab" data-cx-tab="keys" aria-selected="true">Keys &amp; OTP</button>
+          <button type="button" class="cx-tab" role="tab" data-cx-tab="policy" aria-selected="false">Zero Trust</button>
+          <button type="button" class="cx-tab" role="tab" data-cx-tab="sessions" aria-selected="false">Sessions</button>
+          <button type="button" class="cx-tab" role="tab" data-cx-tab="lockouts" aria-selected="false">Lockouts</button>
+        </nav>
+
+        <div class="cx-tab-panel" data-cx-panel="keys">
+          <div class="security-setting">
+            <div class="section-head"><div><h3>ConnectX pairing keys</h3><p>Each key is <strong>one-time</strong> and expires in <strong>5 minutes</strong> if unused. After login, idle logout applies (pairing expiry does not kill the session). Agent never sees the token.</p></div></div>
+            <div class="inline-fields" style="margin-bottom:8px">
+              <button class="primary" type="button" id="ssh-secure-pairing-issue">Generate pairing key</button>
+              <span class="message" id="ssh-secure-pairing-message" role="status" aria-live="polite"></span>
+            </div>
+            <div class="copyable-row" id="ssh-secure-pairing-new-row" hidden>
+              <code class="terminal-command" id="ssh-secure-pairing-new-value"></code>
+              <button class="secondary small-btn" type="button" id="ssh-secure-pairing-new-copy" data-copy-from="ssh-secure-pairing-new-value">Copy key</button>
+            </div>
+            <div class="table-wrap"><table id="ssh-secure-pairing"></table></div>
+          </div>
+          <div class="security-setting">
+            <div class="section-head"><div><h3>Pending authentication</h3><p>Select a challenge, then Generate OTP (ConnectX: 8 digits / 5 minutes; lab SSH: 6 digits / 2 minutes).</p></div></div>
+            <div class="table-wrap"><table id="ssh-secure-pending"></table></div>
+            <div class="inline-fields" style="margin-top:8px"><button class="primary" id="ssh-secure-otp-btn" type="button" disabled>Generate SSH OTP</button><button class="secondary" id="ssh-secure-otp-copy" type="button" hidden data-copy-from="ssh-secure-otp-value">Copy OTP</button><span class="message" id="ssh-secure-otp-message" role="status" aria-live="polite"></span></div>
+            <p class="muted" id="ssh-secure-otp-countdown" hidden></p>
+            <div class="copyable-row" id="ssh-secure-otp-row" hidden>
+              <code class="terminal-command" id="ssh-secure-otp-value"></code>
+            </div>
           </div>
         </div>
-        <div class="security-setting">
-          <div class="section-head"><div><h3>Administrative sessions</h3><p id="ssh-secure-write-status">Write layer: locked · active, Unauthorized (wrong OTP), Expired · last 24h</p></div></div>
-          <div class="table-wrap"><table id="ssh-secure-sessions"></table></div>
+
+        <div class="cx-tab-panel" data-cx-panel="policy" hidden>
+          <div class="security-setting">
+            <div class="section-head"><div><h3>Zero Trust policy</h3><p>Session, access, and command controls. Pairing expiry does not kill an active shell.</p></div>
+              <span class="badge" id="ssh-secure-root-login-badge">Root On</span>
+            </div>
+            <div class="inline-fields" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;align-items:center">
+              <button class="primary" type="button" id="ssh-secure-policy-save">Save Zero Trust</button>
+              <span class="message" id="ssh-secure-policy-message" role="status" aria-live="polite"></span>
+              <span class="muted" style="font-size:12px">Live = enforced now · Planned = saved for roadmap · Best-effort = line filter (bypassable)</span>
+            </div>
+            <nav class="cx-subtabs" id="ssh-secure-zt-tabs" role="tablist" aria-label="Zero Trust policy tabs">
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="session" aria-selected="true">Session</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="access" aria-selected="false">Access</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="commands" aria-selected="false">Commands</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="network" aria-selected="false">Network</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="auth" aria-selected="false">Authentication</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="files" aria-selected="false">File Transfer</button>
+              <button type="button" class="cx-subtab" role="tab" data-cx-zt="audit" aria-selected="false">Audit</button>
+            </nav>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="session">
+              <div class="cx-policy-grid">
+                <label>Idle Logout <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-idle-minutes"><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option></select>
+                </label>
+                <label>Max Concurrent Sessions <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-max-sessions"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="5">5</option></select>
+                </label>
+                <label>Maximum Session Duration <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-max-duration"><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60" selected>60 minutes</option><option value="120">120 minutes</option></select>
+                </label>
+                <label>Auto Session Expiry <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-auto-expiry"><option value="1" selected>Enable</option><option value="0">Disable</option></select>
+                </label>
+                <label>Re-authentication <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-reauth"><option value="0" selected>Off</option><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every 60 minutes</option></select>
+                </label>
+                <label>Single Device Session <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-single-device"><option value="0" selected>Disable</option><option value="1">Enable</option></select>
+                </label>
+                <label>Session Resume <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-session-resume"><option value="0" selected>Deny</option><option value="1">Allow</option></select>
+                </label>
+                <label>Force Disconnect <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-force-disconnect" disabled><option value="1" selected>Admin only</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="access" hidden>
+              <div class="cx-policy-grid">
+                <label>Root Login <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-root-login"><option value="1" selected>Allow</option><option value="0">Deny</option></select>
+                </label>
+                <label>Bind Source IP <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-bind-ip"><option value="0" selected>Disable</option><option value="1">Enable</option></select>
+                </label>
+                <label class="cx-pol-span">Allowed IP List <span class="cx-pol-tag live">Live</span>
+                  <textarea id="zt-allowed-cidrs" rows="3" placeholder="One IPv4/IPv6 or CIDR per line (empty = any)"></textarea>
+                </label>
+                <label class="cx-pol-span">Guest User Restriction <span class="cx-pol-tag live">Live</span>
+                  <textarea id="zt-guest-users" rows="2" placeholder="One username per line (empty = all permitted)"></textarea>
+                </label>
+                <label>JIT Access <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-jit"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">60 minutes</option></select>
+                </label>
+                <label>OTP Required <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-otp-mode"><option value="always" selected>Always</option><option value="conditional">Conditional</option></select>
+                </label>
+                <label>Admin Approval <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-admin-approval"><option value="always" selected>Always (OTP)</option><option value="risk">Risk-based (OTP)</option></select>
+                </label>
+                <label class="cx-pol-span">VPS Access Schedule <span class="cx-pol-tag live">Live</span>
+                  <input id="zt-schedule" type="text" placeholder="e.g. Mon-Fri 09:00-18:00 UTC">
+                </label>
+                <label>Geographic Restriction <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-geo-mode"><option value="off" selected>Off</option><option value="allow">Allow countries</option><option value="block">Block countries</option></select>
+                </label>
+                <label class="cx-pol-span">Geo Country Codes <span class="cx-pol-tag live">Live</span>
+                  <textarea id="zt-geo-countries" rows="2" placeholder="One ISO country code per line (e.g. US&#10;BD) — uses CF-IPCountry / X-Clofix-Country"></textarea>
+                </label>
+                <label>Access from New Device <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-new-device"><option value="0" selected>No extra step</option><option value="1">Require re-approval</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="commands" hidden>
+              <p class="muted" style="margin:0 0 10px">Only commands listed under <strong>Custom Command Rules</strong> are blocked. Nothing is hardcoded. Line filter is <strong>best-effort</strong> (editors/binary paste can bypass).</p>
+              <div class="cx-policy-grid">
+                <label>Command Deny List <span class="cx-pol-tag best">Best-effort</span>
+                  <select id="zt-deny-profile"><option value="custom" selected>Custom rules</option><option value="off">Off (block nothing)</option></select>
+                </label>
+                <label>Shell Access <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-shell-access"><option value="1" selected>Allow</option><option value="0">Deny</option></select>
+                </label>
+                <!-- Kept for API compatibility; no longer inject hardcoded denials -->
+                <select id="zt-builtins" hidden><option value="0" selected>Disable</option></select>
+                <select id="zt-strict" hidden><option value="0" selected>Disable</option></select>
+                <select id="zt-priv-esc" hidden><option value="1" selected>Allow</option></select>
+                <select id="zt-pkg" hidden><option value="1" selected>Allow</option></select>
+                <select id="zt-svc" hidden><option value="1" selected>Allow</option></select>
+                <select id="zt-fw" hidden><option value="1" selected>Allow</option></select>
+                <select id="zt-usermgmt" hidden><option value="1" selected>Allow</option></select>
+                <select id="zt-reboot" hidden><option value="1" selected>Allow</option></select>
+              </div>
+              <div class="section-head" style="margin-top:14px"><div><h3>Custom Command Rules</h3><p>Whatever you add here is blocked on Enter. Empty list = nothing blocked. <em>Load suggested defaults</em> only fills this list — it does not enable a hidden denylist.</p></div>
+                <span class="badge" id="ssh-secure-deny-count">0</span>
+              </div>
+              <div class="cx-deny-smart" id="ssh-secure-deny-smart" aria-live="polite"></div>
+              <div class="inline-fields" style="margin-top:10px;flex-wrap:wrap;gap:8px;align-items:center">
+                <input type="search" id="ssh-secure-deny-filter" placeholder="Filter…" style="width:9rem" autocomplete="off" spellcheck="false">
+                <input type="text" id="ssh-secure-deny-input" placeholder="Command to block (e.g. passwd)" style="min-width:min(100%,22rem);flex:1" autocomplete="off" spellcheck="false">
+                <button class="secondary" type="button" id="ssh-secure-deny-add">Add</button>
+                <button class="secondary" type="button" id="ssh-secure-deny-reset">Load suggested defaults</button>
+                <button class="primary" type="button" id="ssh-secure-deny-save">Save deny list</button>
+              </div>
+              <span class="message" id="ssh-secure-deny-message" role="status" aria-live="polite"></span>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="network" hidden>
+              <div class="cx-policy-grid">
+                <label class="cx-pol-span">Allowed Source IP <span class="cx-pol-tag live">Live</span>
+                  <textarea id="zt-net-sources" rows="3" placeholder="Allowlist CIDRs (merged with Access allowlist)"></textarea>
+                </label>
+                <label>Connection Rate Limit <span class="cx-pol-tag live">Live</span>
+                  <input id="zt-rate-limit" type="number" min="1" max="1000" value="30">
+                </label>
+                <label>Connection Timeout (sec) <span class="cx-pol-tag live">Live</span>
+                  <input id="zt-connect-timeout" type="number" min="5" max="600" value="60">
+                </label>
+                <label>Concurrent Connection Limit <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-net-concurrent"><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="5">5</option></select>
+                </label>
+                <label>Relay Only Access <span class="cx-pol-tag live">Live</span>
+                  <select disabled><option selected>Enforced</option></select>
+                </label>
+                <label>Direct Guest SSH <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-direct-ssh"><option value="disabled" selected>Disabled</option><option value="restricted">Restricted</option></select>
+                </label>
+                <label>Suspicious Connection <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-suspicious"><option value="block" selected>Block</option><option value="alert">Alert</option></select>
+                </label>
+                <label>Network Isolation <span class="cx-pol-tag live">Live</span>
+                  <select disabled><option selected>Enforced by infrastructure</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="auth" hidden>
+              <div class="cx-policy-grid">
+                <label>OTP Expiry <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-otp-expiry"><option value="2">2 minutes</option><option value="5" selected>5 minutes</option><option value="10">10 minutes</option></select>
+                </label>
+                <label>OTP Attempts <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-otp-attempts"><option value="3">3</option><option value="5" selected>5</option></select>
+                </label>
+                <label>OTP Reuse <span class="cx-pol-tag live">Live</span>
+                  <select disabled><option selected>Never</option></select>
+                </label>
+                <label>Pairing Key Expiry <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-pair-expiry"><option value="5" selected>5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select>
+                </label>
+                <label>Pairing Key Reuse <span class="cx-pol-tag live">Live</span>
+                  <select disabled><option selected>One-time</option></select>
+                </label>
+                <label>Login Failure Lockout <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-fail-attempts"><option value="5" selected>5 attempts</option><option value="10">10 attempts</option></select>
+                </label>
+                <label>Lockout Duration <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-lockout-mins"><option value="5">5 minutes</option><option value="15" selected>15 minutes</option><option value="30">30 minutes</option></select>
+                </label>
+                <label>Credential Re-verification <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-cred-reverify"><option value="1" selected>Required</option><option value="0">Optional</option></select>
+                </label>
+                <label>Device Verification <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-device-verify"><option value="optional" selected>Optional</option><option value="required">Required</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="files" hidden>
+              <p class="muted" style="margin:0 0 10px">Enforced on VPS File Explorer API (max size always). Upload/download/path ACLs apply after Zero Trust is saved. Shell transfer tools remain best-effort denials.</p>
+              <div class="cx-policy-grid">
+                <label>File Upload <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-upload"><option value="0" selected>Deny</option><option value="1">Allow</option></select>
+                </label>
+                <label>File Download <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-download"><option value="0" selected>Deny</option><option value="1">Allow</option></select>
+                </label>
+                <label>Maximum File Size (MB) <span class="cx-pol-tag live">Live</span>
+                  <input id="zt-max-file-mb" type="number" min="1" max="10240" value="50">
+                </label>
+                <label class="cx-pol-span">Restricted Paths <span class="cx-pol-tag live">Live</span>
+                  <textarea id="zt-restricted-paths" rows="2" placeholder="/etc/shadow&#10;/root"></textarea>
+                </label>
+                <label>Sensitive File Access <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-sensitive"><option value="block" selected>Block</option><option value="approval">Approval</option></select>
+                </label>
+                <label>Executable Upload <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-exec-upload"><option value="0" selected>Deny</option><option value="1">Allow</option></select>
+                </label>
+                <label>File Overwrite <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-overwrite"><option value="0" selected>Deny</option><option value="1">Allow</option></select>
+                </label>
+                <label>File Operation Audit <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-file-audit"><option value="1" selected>Enable</option><option value="0">Disable</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="cx-zt-panel" data-cx-zt-panel="audit" hidden>
+              <div class="cx-policy-grid">
+                <label>Login Audit <span class="cx-pol-tag live">Live</span><select id="zt-aud-login"><option value="1" selected>Enable</option></select></label>
+                <label>Session Start / End <span class="cx-pol-tag live">Live</span><select id="zt-aud-session"><option value="1" selected>Enable</option></select></label>
+                <label>Access Approval History <span class="cx-pol-tag live">Live</span><select id="zt-aud-approval"><option value="1" selected>Enable</option></select></label>
+                <label>Command Audit <span class="cx-pol-tag live">Live</span><select id="zt-aud-cmd"><option value="0" selected>Disable</option><option value="1">Enable</option></select></label>
+                <label>File Operation Audit <span class="cx-pol-tag live">Live</span><select id="zt-aud-file"><option value="1" selected>Enable</option><option value="0">Disable</option></select></label>
+                <label>Policy Change History <span class="cx-pol-tag live">Live</span><select id="zt-aud-policy"><option value="1" selected>Enable</option></select></label>
+                <label>Admin Activity Audit <span class="cx-pol-tag live">Live</span><select id="zt-aud-admin"><option value="1" selected>Enable</option></select></label>
+                <label>Tamper-Evident Logs <span class="cx-pol-tag live">Live</span><select disabled><option selected>Enable</option></select></label>
+                <label>Audit Retention <span class="cx-pol-tag live">Live</span>
+                  <select id="zt-aud-retention"><option value="30" selected>30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select>
+                </label>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="security-setting">
-          <div class="section-head"><div><h3>Failed attempts &amp; history</h3><p id="ssh-secure-failed">0 failed attempts · last 30 days (older logs auto-deleted)</p></div></div>
-          <div class="table-wrap"><table id="ssh-secure-history"></table></div>
-          <div class="inline-fields" id="ssh-secure-history-pager" style="justify-content:space-between;margin-top:14px" hidden>
-            <span class="muted" id="ssh-secure-history-pager-label">Page 1</span>
-            <div class="inline-fields">
-              <button class="secondary" type="button" id="ssh-secure-history-prev">Previous</button>
-              <button class="secondary" type="button" id="ssh-secure-history-next">Next</button>
+
+        <div class="cx-tab-panel" data-cx-panel="sessions" hidden>
+          <div class="security-setting">
+            <div class="section-head"><div><h3>Administrative sessions</h3><p id="ssh-secure-write-status">Write layer: locked · Kill session terminates live ConnectX tunnels immediately · last 24h</p></div></div>
+            <div class="table-wrap"><table id="ssh-secure-sessions"></table></div>
+          </div>
+        </div>
+
+        <div class="cx-tab-panel" data-cx-panel="lockouts" hidden>
+          <div class="security-setting">
+            <div class="section-head"><div><h3>Blocked client IPs</h3><p>Invalid pairing keys: 3 fails → 15m, next 3 → 30m, then 1h. Allow clears the lock so the client can retry.</p></div></div>
+            <div class="table-wrap"><table id="ssh-secure-ip-blocks"></table></div>
+            <span class="message" id="ssh-secure-ip-blocks-message" role="status" aria-live="polite"></span>
+          </div>
+          <div class="security-setting">
+            <div class="section-head"><div><h3>Failed attempts &amp; history</h3><p id="ssh-secure-failed">0 failed attempts · last 30 days (older logs auto-deleted)</p></div></div>
+            <div class="table-wrap"><table id="ssh-secure-history"></table></div>
+            <div class="inline-fields" id="ssh-secure-history-pager" style="justify-content:space-between;margin-top:14px" hidden>
+              <span class="muted" id="ssh-secure-history-pager-label">Page 1</span>
+              <div class="inline-fields">
+                <button class="secondary" type="button" id="ssh-secure-history-prev">Previous</button>
+                <button class="secondary" type="button" id="ssh-secure-history-next">Next</button>
+              </div>
             </div>
           </div>
         </div>
@@ -420,26 +706,29 @@
       </div>
       <div class="panel settings-section protection-panel" id="detail-security" data-settings-panel aria-labelledby="detail-heading-security" hidden>
         <div class="section-head"><div><p class="eyebrow">CloFix Security</p><h2 id="detail-heading-security" tabindex="-1">Protection Mode</h2><p id="protection-status">Protected root filesystem</p></div><span id="protection-badge" class="badge">Enabled</span></div>
-        <p class="muted">When enabled, the guest root filesystem is read-only. <code>/run</code>, <code>/tmp</code>, <code>/var/log</code>, and APT indexes/cache use temporary storage and are cleared on restart. <code>apt update</code> can refresh temporary indexes; package installation and persistent changes require disabling Protection Mode. Processes and network access remain active.</p>
+        <p class="muted">When enabled, the guest root filesystem is read-only. <code>/run</code>, <code>/tmp</code>, <code>/var/log</code>, and APT indexes/cache use temporary storage and are cleared on restart. Package installs and persistent changes require disabling Protection Mode. ConnectX / Terminal still work when Secure Access is on.</p>
         <p class="message" id="security-worker-status" role="status"></p>
         <div class="inline-fields"><button class="secondary" id="protection-toggle" type="button">Disable Protection</button></div>
         <p class="message" id="protection-message" role="status" aria-live="polite"></p>
-        <div class="security-setting"><div class="section-head"><div><h3>SSH Login Block</h3><p id="ssh-block-status">SSH login is allowed</p></div><span id="ssh-block-badge" class="badge">Disabled</span></div><p class="muted">Blocks new SSH logins to this VPS. Existing sessions may remain connected until closed. Changing this setting restarts a running VPS to apply the SSH server policy.</p><div class="inline-fields"><button class="secondary" id="ssh-block-toggle" type="button">Block SSH logins</button><span class="message" id="ssh-block-message" role="status" aria-live="polite"></span></div></div>
+        <div class="security-setting"><div class="section-head"><div><h3>Shell Access Block</h3><p id="ssh-block-status">Shell access is allowed</p></div><span id="ssh-block-badge" class="badge">Disabled</span></div><p class="muted">Blocks browser Terminal (root password) and ConnectX pairing/attach for this VPS. Use during incidents. Existing sessions may remain until closed.</p><div class="inline-fields"><button class="secondary" id="ssh-block-toggle" type="button">Block shell access</button><span class="message" id="ssh-block-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-setting"><div class="section-head"><div><h3>VPS Delete Protection</h3><p id="delete-protection-status">Deletion requires this protection to be disabled</p></div><span id="delete-protection-badge" class="badge">Disabled</span></div><p class="muted">Prevents VPS deletion through the CloFix admin API. Disable this setting here before deleting the VPS.</p><div class="inline-fields"><button class="secondary" id="delete-protection-toggle" type="button">Enable Delete Protection</button><span class="message" id="delete-protection-message"></span></div></div>
-        <div class="security-setting"><div class="section-head"><div><h3>SSH Key-Only</h3><p id="ssh-key-only-status">Password authentication policy</p></div><span id="ssh-key-only-badge" class="badge">Disabled</span></div><p class="muted">When enabled, root password login is turned off and only the installed SSH public key can authenticate. An SSH authorized key must already be present on this VPS.</p><div class="inline-fields"><button class="secondary" id="ssh-key-only-toggle" type="button">Enable SSH Key-Only</button><span class="message" id="ssh-key-only-message" role="status" aria-live="polite"></span></div></div>
-        <div class="security-setting"><div class="section-head"><div><h3>Network Quarantine</h3><p id="quarantine-status">Not quarantined</p></div><span id="quarantine-badge" class="badge">Off</span></div><p class="muted">Applies Protection Mode, SSH Login Block, and Delete Protection together, then restricts inbound firewall rules for this VPS. Use Security Modes below for other posture templates.</p><div class="inline-fields"><button class="danger" id="quarantine-toggle" type="button">Quarantine VPS</button><span class="message" id="quarantine-message" role="status" aria-live="polite"></span></div></div>
+        <div class="security-setting"><div class="section-head"><div><h3>Terminal password lock</h3><p id="ssh-key-only-status">Terminal root-password login policy</p></div><span id="ssh-key-only-badge" class="badge">Disabled</span></div><p class="muted">When locked, browser Terminal root-password login is disabled (<code>password_auth=false</code>). Unlock by setting a new root password under Terminal, or toggle Allow here. ConnectX pairing keys are separate.</p><div class="inline-fields"><button class="secondary" id="ssh-key-only-toggle" type="button">Lock Terminal password</button><span class="message" id="ssh-key-only-message" role="status" aria-live="polite"></span></div></div>
+        <div class="security-setting"><div class="section-head"><div><h3>Network Quarantine</h3><p id="quarantine-status">Not quarantined</p></div><span id="quarantine-badge" class="badge">Off</span></div><p class="muted">Applies Protection Mode, Shell Access Block, and Delete Protection together, then restricts inbound firewall rules. Use Security Modes below for other posture templates.</p><div class="inline-fields"><button class="danger" id="quarantine-toggle" type="button">Quarantine VPS</button><span class="message" id="quarantine-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-modes-panel">
-          <div class="section-head"><div><p class="eyebrow">CloFix Security · Modes</p><h3>Security Modes</h3><p id="security-modes-match">Choose a template to apply Protection, SSH Login Block, and Delete Protection together.</p></div><a class="secondary" href="/security#security-modes">Fleet Modes</a></div>
+          <div class="section-head"><div><p class="eyebrow">CloFix Security · Modes</p><h3>Security Modes</h3><p id="security-modes-match">Choose a template to apply Protection, Shell Access Block, and Delete Protection together.</p></div><a class="secondary" href="/security#security-modes">Fleet Modes</a></div>
           <div class="security-modes-grid" id="security-modes-grid"></div>
           <p class="message" id="security-modes-message" role="status" aria-live="polite"></p>
         </div>
         <div class="security-setting">
-          <div class="section-head"><div><h3>OWASP CRS WAF</h3><p>Shared worker engine - activate this VPS from the WAF page (bindings), not per-instance install.</p></div><a class="secondary" id="detail-open-waf" href="/waf#waf-bindings">Open WAF</a></div>
+          <div class="section-head"><div><h3>ConnectX access</h3><p>Pairing keys + dashboard OTP for remote shell. No public SSH product path.</p></div><a class="secondary" href="#detail-ssh-secure" data-settings-link aria-controls="detail-ssh-secure">Open ConnectX</a></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>OWASP CRS WAF</h3><p>Shared worker engine — activate this VPS from the WAF page (bindings), not per-instance install.</p></div><a class="secondary" id="detail-open-waf" href="/waf#waf-bindings">Open WAF</a></div>
         </div>
       </div>
       <div class="panel settings-section" id="detail-ports" data-settings-panel aria-labelledby="detail-heading-ports" hidden>
         <h2 id="detail-heading-ports" tabindex="-1">Networking</h2>
-        <p class="muted">SSH 22, HTTP 80, and HTTPS 443 are CloFix-managed maps (host ports follow the SSH slot). Edit republishes them; Delete unpublishes host DNAT. Custom guest ports can be added, edited, or deleted.</p>
+        <p class="muted">HTTP 80 and HTTPS 443 are CloFix-managed maps (host ports follow the published slot). Shell access is ConnectX only — guest 22 is not listed or published here. Edit republishes; Delete unpublishes host DNAT. Custom guest ports can be added, edited, or deleted.</p>
         <div class="form-block">
           <form class="port-form" id="port-form">
             <input id="port-edit-host" type="hidden" value="">

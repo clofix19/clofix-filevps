@@ -1,6 +1,6 @@
 {{define "content"}}
 <section class="page active" id="page-firewall">
-  <div class="section-head"><div><p class="eyebrow">Networking</p><h2>Firewall</h2><p>Choose which source CIDRs may use CloFix published ports. Port maps and VPC addressing stay as they are. Host SSH 22 and admin ports are not filtered.</p></div><a class="secondary" href="/vpc">Open VPC</a></div>
+  <div class="section-head"><div><p class="eyebrow">Networking</p><h2>Firewall</h2><p>Choose which source CIDRs may use CloFix published ports. Port maps and VPC addressing stay as they are. Host admin ports are not filtered. Shell access is ConnectX only.</p></div><a class="secondary" href="/vpc">Open VPC</a></div>
   <p class="message" id="fw-message" role="status" aria-live="polite"></p>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="Firewall sections">
@@ -10,7 +10,7 @@
     <div class="settings-content">
       <div class="panel settings-section" id="firewall-workers" data-settings-panel aria-labelledby="fw-heading-workers">
         <h2 id="fw-heading-workers" tabindex="-1">Worker host firewall</h2>
-        <p class="muted">Applies to FileVPS DNAT (SSH/HTTP/HTTPS/custom), managed-app gateways (42000–46999) and database TLS (47000–51999). With Restrict on, add Allow rules for the host ports you need.</p>
+        <p class="muted">Applies to FileVPS DNAT (HTTP/HTTPS/custom), managed-app gateways (42000–46999) and database TLS (47000–51999). With Restrict on, add Allow rules for the host ports you need.</p>
         <div class="form-block">
           <div class="form-grid">
             <div class="form-field"><label for="fw-worker">Worker</label><select id="fw-worker"></select></div>
@@ -26,7 +26,7 @@
       </div>
       <div class="panel settings-section" id="firewall-vps" data-settings-panel aria-labelledby="fw-heading-vps" hidden>
         <h2 id="fw-heading-vps" tabindex="-1">VPS security group</h2>
-        <p class="muted">Allow or block source CIDRs for already-mapped guest ports (22 / 80 / 443 / custom). Edit or delete rules in the table, or use the quick allow buttons.</p>
+        <p class="muted">Allow or block source CIDRs for already-mapped guest ports (80 / 443 / custom). Edit or delete rules in the table, or use the quick allow buttons.</p>
         <div class="form-block">
           <div class="form-grid">
             <div class="form-field"><label for="fw-instance">VPS</label><select id="fw-instance"></select></div>
@@ -36,13 +36,12 @@
           <p class="muted" id="fw-instance-hint"></p>
           <div class="form-actions row-actions" id="fw-instance-presets" hidden>
             <button class="primary" id="fw-instance-add" type="button">＋ Add allow / block</button>
-            <button class="secondary" id="fw-allow-ssh" type="button">Allow SSH · 22</button>
             <button class="secondary" id="fw-allow-http" type="button">Allow HTTP · 80</button>
             <button class="secondary" id="fw-allow-https" type="button">Allow HTTPS · 443</button>
           </div>
         </div>
         <div class="table-wrap"><table id="fw-instance-maps"></table></div>
-        <p class="muted fw-rules-caption">Inbound rules · guest ports SSH 22 · HTTP 80 · HTTPS 443</p>
+        <p class="muted fw-rules-caption">Inbound rules · guest ports HTTP 80 · HTTPS 443 · custom</p>
         <div class="table-wrap"><table id="fw-instance-rules" data-inline-actions></table></div>
       </div>
     </div>

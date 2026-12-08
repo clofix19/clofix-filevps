@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/clofix/connectx/sshtunnel"
 	"github.com/clofix/filevps/admin/internal/store"
 	"github.com/clofix/filevps/worker/pkg/proto"
 	"github.com/gorilla/websocket"
@@ -64,18 +66,9 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "VPS must be running")
 		return
 	}
-	if inst.Spec.SSHPort <= 0 {
-		fail(w, http.StatusConflict, "SSH port is not assigned")
-		return
-	}
-	// Protection Mode blocks direct shells unless Secure SSH OTP gateway is on
-	// (OTP + LayerGuard authorize the temporary admin write layer).
+	// Protection Mode blocks direct shells unless Secure SSH / ConnectX OTP path is on.
 	if protectionEnabled(inst.Spec) && !sshSecureEnabled(inst.Spec) {
 		fail(w, http.StatusConflict, "disable Protection Mode before opening a shell")
-		return
-	}
-	if inst.Spec.SSHLoginBlocked != nil && *inst.Spec.SSHLoginBlocked {
-		fail(w, http.StatusConflict, "SSH login is blocked for this VPS")
 		return
 	}
 
@@ -98,6 +91,24 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		auth.Rows = 24
 	}
 
+	if inst.Spec.SSHLoginBlocked != nil && *inst.Spec.SSHLoginBlocked {
+		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: "shell access is blocked for this VPS (Security → Shell Access Block)"})
+		return
+	}
+
+	method := strings.ToLower(strings.TrimSpace(auth.Method))
+	if method == "" || method == "password" || method == "pam" {
+		if err := s.terminalPasswordShell(r, conn, inst, auth); err != nil {
+			writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: err.Error()})
+		}
+		return
+	}
+
+	// Legacy PEM → host SSH path (requires published SSH port / gateway).
+	if inst.Spec.SSHPort <= 0 {
+		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: "use root password login (SSH port not available)"})
+		return
+	}
 	clientConfig, err := s.buildSSHClientConfig(auth, inst, p)
 	if err != nil {
 		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: err.Error()})
@@ -146,13 +157,7 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 		writeTerminalJSON(conn, terminalControlMsg{Type: "error", Msg: "shell start failed: " + err.Error()})
 		return
 	}
-	ready := terminalControlMsg{Type: "ready"}
-	if sshSecureEnabled(inst.Spec) {
-		if active, err := s.sshSecure().Repo.ListSessions(id, []string{"active"}, 1); err == nil && len(active) > 0 {
-			ready.Msg = "session:" + active[0].ID
-		}
-	}
-	writeTerminalJSON(conn, ready)
+	writeTerminalJSON(conn, terminalControlMsg{Type: "ready"})
 	s.audit(r, "instance.terminal", id, "shell opened", nil)
 
 	done := make(chan struct{})
@@ -166,6 +171,195 @@ func (s *Server) instanceTerminal(w http.ResponseWriter, r *http.Request) {
 	}()
 	<-done
 	_ = session.Wait()
+}
+
+// terminalPasswordShell verifies the guest root password then attaches via ConnectX relay/nsenter.
+func (s *Server) terminalPasswordShell(r *http.Request, conn *websocket.Conn, inst store.Instance, auth terminalAuthMsg) error {
+	pw := strings.TrimSpace(auth.Password)
+	if len(pw) < 8 {
+		return fmt.Errorf("enter the root password (min 8 characters)")
+	}
+	if inst.WorkerID == "" {
+		return fmt.Errorf("VPS has no worker")
+	}
+	if err := s.verifyGuestRootPassword(r, inst, pw); err != nil {
+		return err
+	}
+
+	relayURL := strings.TrimRight(envOr("CLOFIX_RELAY_URL_INTERNAL", envOr("CLOFIX_RELAY_URL", "http://host.docker.internal:8091")), "/")
+	relaySID, err := createRelaySession(relayURL)
+	if err != nil {
+		return fmt.Errorf("relay unavailable (%v). Is clofix-relay running on :8091?", err)
+	}
+	workerRelay := envOr("CLOFIX_RELAY_URL_INTERNAL", "http://host.docker.internal:8091")
+	workerSSH := connectXRelaySSHInternal()
+	hostKey := connectXHostKey()
+	spec := inst.Spec
+	_ = s.Store.QueueOp(inst.WorkerID, proto.Operation{
+		ID: inst.ID + "/" + proto.ActionConnectXAttach + "/" + randHex(4),
+		Action: proto.ActionConnectXAttach, InstanceID: inst.ID, Spec: &spec,
+		ConnectXRelayURL: workerRelay, ConnectXRelaySID: relaySID,
+		ConnectXRelaySSH: workerSSH, ConnectXHostKey: hostKey, ConnectXUsername: "root",
+		Username: "root",
+	})
+
+	sshAddr := connectXRelaySSHInternal()
+	if hostKey == "" {
+		return fmt.Errorf("relay host key unavailable; is clofix-relay up on :8091?")
+	}
+	sshClient, sshSess, stream, err := sshtunnel.DialSession(sshAddr, sshtunnel.UserClient, relaySID, hostKey)
+	if err != nil {
+		return fmt.Errorf("relay ssh attach: %v", err)
+	}
+	defer func() {
+		_ = stream.Close()
+		_ = sshSess.Close()
+		_ = sshClient.Close()
+	}()
+
+	writeTerminalJSON(conn, terminalControlMsg{Type: "ready", Msg: "password"})
+	s.audit(r, "instance.terminal", inst.ID, "password shell opened", nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		copySSHToWS(conn, stream)
+	}()
+	go func() {
+		copyWSToWriter(conn, stream)
+		_ = stream.Close()
+	}()
+	<-done
+	return nil
+}
+
+func (s *Server) verifyGuestRootPassword(r *http.Request, inst store.Instance, password string) error {
+	return s.verifyGuestUserPassword(r, inst, "root", password)
+}
+
+func (s *Server) verifyGuestUserPassword(r *http.Request, inst store.Instance, username, password string) error {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		username = "root"
+	}
+	opID := "vpasswd/" + randHex(12)
+	resultCh := make(chan proto.OpResult, 1)
+	s.volumeFileMu.Lock()
+	s.volumeFileWait[opID] = volumeFileWaiter{workerID: inst.WorkerID, result: resultCh}
+	s.volumeFileMu.Unlock()
+	op := proto.Operation{
+		ID: opID, Action: proto.ActionVerifyRootPassword, InstanceID: inst.ID,
+		Username: username, RootPassword: password,
+	}
+	if err := s.Store.QueueOp(inst.WorkerID, op); err != nil {
+		s.volumeFileMu.Lock()
+		delete(s.volumeFileWait, opID)
+		s.volumeFileMu.Unlock()
+		return fmt.Errorf("could not queue password check")
+	}
+	select {
+	case result := <-resultCh:
+		if !result.OK {
+			if result.Error == "" {
+				return fmt.Errorf("invalid username or password")
+			}
+			return fmt.Errorf("%s", result.Error)
+		}
+		return nil
+	case <-time.After(20 * time.Second):
+		s.volumeFileMu.Lock()
+		delete(s.volumeFileWait, opID)
+		s.volumeFileMu.Unlock()
+		return fmt.Errorf("password check timed out; try again")
+	case <-r.Context().Done():
+		s.volumeFileMu.Lock()
+		delete(s.volumeFileWait, opID)
+		s.volumeFileMu.Unlock()
+		return fmt.Errorf("request cancelled")
+	}
+}
+
+func createRelaySession(relayURL string) (string, error) {
+	resp, err := http.Post(relayURL+"/v1/relay/sessions", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return "", fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.SessionID == "" {
+		return "", fmt.Errorf("bad relay response")
+	}
+	return out.SessionID, nil
+}
+
+func upgradeRelayClient(relayURL, sessionID string) (net.Conn, *bufio.Reader, error) {
+	u := strings.TrimPrefix(strings.TrimPrefix(relayURL, "https://"), "http://")
+	host := u
+	if i := strings.Index(u, "/"); i >= 0 {
+		host = u[:i]
+	}
+	if !strings.Contains(host, ":") {
+		host += ":80"
+	}
+	c, err := net.DialTimeout("tcp", host, 15*time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	path := "/v1/relay/sessions/" + sessionID + "/client"
+	_, err = fmt.Fprintf(c, "POST %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: clofix-relay\r\nContent-Length: 0\r\n\r\n", path, host)
+	if err != nil {
+		_ = c.Close()
+		return nil, nil, err
+	}
+	br := bufio.NewReader(c)
+	status, err := br.ReadString('\n')
+	if err != nil {
+		_ = c.Close()
+		return nil, nil, err
+	}
+	if !strings.Contains(status, "101") {
+		rest, _ := io.ReadAll(io.LimitReader(br, 512))
+		_ = c.Close()
+		return nil, nil, fmt.Errorf("%s %s", strings.TrimSpace(status), string(rest))
+	}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			_ = c.Close()
+			return nil, nil, err
+		}
+		if line == "\r\n" {
+			break
+		}
+	}
+	return c, br, nil
+}
+
+func copyWSToWriter(conn *websocket.Conn, w io.Writer) {
+	for {
+		msgType, data, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		if msgType == websocket.TextMessage {
+			var ctrl terminalControlMsg
+			if json.Unmarshal(data, &ctrl) == nil && ctrl.Type == "resize" {
+				continue
+			}
+		}
+		if len(data) == 0 {
+			continue
+		}
+		if _, err := w.Write(data); err != nil {
+			return
+		}
+	}
 }
 
 func readTerminalAuth(conn *websocket.Conn) (terminalAuthMsg, error) {

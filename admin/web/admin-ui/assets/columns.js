@@ -103,6 +103,14 @@
     function hideActionCols(header){
       Array.from(header.cells).forEach((cell, index) => {
         if (!actionName(cell.textContent)) return;
+        // Only hide real row-action columns (buttons). Data columns named "Action"
+        // (e.g. StateGuard audit event type) must stay visible.
+        const hasButtons = Array.from(table.rows).some(row => {
+          if (isHeader(row)) return false;
+          const c = row.cells[index];
+          return !!(c && c.querySelector('button, .row-actions, a.small-btn'));
+        });
+        if (!hasButtons) return;
         Array.from(table.rows).forEach(row => row.cells[index]?.classList.add('table-actions-col'));
       });
     }
@@ -163,11 +171,13 @@
     function update() {
       const header = headerRow();
       if (!header || !header.querySelector('th')) { if (!signature) bar.hidden = true; return; }
+      // Mark button Action columns before visibility so data "Action/Event" cols stay shown.
+      enhance();
       const labels = Array.from(header.cells, cell => cell.textContent.trim() || (cell.querySelector('input') ? 'Select' : 'Actions'));
       if (labels.filter(label => label !== 'Actions' && label !== 'Select').length < 2) { bar.hidden = true; return; }
       const visible = labels.map((label, i) => {
         if (label === 'Select') return true;
-        if (actionName(label)) return false;
+        if (header.cells[i]?.classList.contains('table-actions-col')) return false;
         return saved ? saved.includes(label) : defaults[table.id] ? defaults[table.id].includes(label) : true;
       });
       if (!visible.some(Boolean)) visible[0] = true;
@@ -187,7 +197,7 @@
         title.textContent = 'Visible columns';
         menu.append(title);
         labels.forEach((label, i) => {
-          if (actionName(label)) return;
+          if (header.cells[i]?.classList.contains('table-actions-col')) return;
           const item = document.createElement('label');
           const input = document.createElement('input');
           input.type = 'checkbox';
@@ -198,7 +208,7 @@
           menu.append(item);
           controls[i] = input;
           input.addEventListener('change', () => {
-            saved = labels.filter((name, index) => !actionName(name) && name !== 'Select' && controls[index]?.checked);
+            saved = labels.filter((name, index) => !header.cells[index]?.classList.contains('table-actions-col') && name !== 'Select' && controls[index]?.checked);
             if (!saved.length) { input.checked = true; saved = [label]; }
             try { localStorage.setItem(key, JSON.stringify(saved)); } catch (_) {}
             update();
@@ -222,11 +232,10 @@
       Array.from(table.rows).forEach(row => {
         Array.from(row.cells).forEach((cell, i) => {
           if (cell.classList.contains('table-select')) cell.hidden = false;
-          else if (cell.classList.contains('table-actions-col') || actionName(labels[i])) cell.hidden = true;
+          else if (cell.classList.contains('table-actions-col')) cell.hidden = true;
           else cell.hidden = !visible[i];
         });
       });
-      enhance();
     }
     search.addEventListener('input', () => { filterRows(); refreshActions(); });
     table.addEventListener('change', event => {

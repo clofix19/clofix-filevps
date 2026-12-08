@@ -46,7 +46,7 @@
   if($('fw-instance-restrict'))$('fw-instance-restrict').checked=!!inst?.restrict;
   if($('fw-instance-meta'))$('fw-instance-meta').textContent=inst?`${inst.ip||'no guest IP'} · ${inst.vpc_id||'vpc-default'} ${inst.vpc_cidr||''} · worker ${inst.worker_id}`:'Select a VPS.';
   const hint=$('fw-instance-hint');
-  if(hint)hint.textContent=inst?.restrict?'Restrict is on: add Allow rules for SSH (22), HTTP (80), HTTPS (443), or custom guest ports. Without Allow rules, published ports stay blocked.':'Restrict is off: mapped ports stay open; use Block rules to deny specific sources.';
+  if(hint)hint.textContent=inst?.restrict?'Restrict is on: add Allow rules for HTTP (80), HTTPS (443), or custom guest ports. Without Allow rules, published ports stay blocked.':'Restrict is off: mapped ports stay open; use Block rules to deny specific sources.';
   const presets=$('fw-instance-presets');
   if(presets){
    presets.hidden=!inst;
@@ -55,10 +55,11 @@
    if(add)add.hidden=false;
   }
   row(maps,['Service','Protocol','Guest port','Host port','Kind'],true);
-  if(!inst?.maps?.length)row(maps,['No published maps','','','','']);
-  else inst.maps.forEach(m=>{
+  const published=(inst?.maps||[]).filter(m=>Number(m.guest_port)!==22);
+  if(!published.length)row(maps,['No published maps','','','','']);
+  else published.forEach(m=>{
    const guest=Number(m.guest_port);
-   const service=guest===22?'SSH':guest===80?'HTTP':guest===443?'HTTPS':'Custom';
+   const service=guest===80?'HTTP':guest===443?'HTTPS':'Custom';
    row(maps,[service,String(m.protocol||'').toUpperCase(),m.guest_port,m.host_port,m.managed?'Managed':'Custom']);
   });
   ruleRows(table,inst?.rules||[],
@@ -168,7 +169,6 @@
   bind('fw-instance-restrict','onchange',()=>saveInstance(selectedInstance()?.rules||[],$('fw-instance-restrict').checked));
   bind('fw-worker-add','onclick',()=>openDialog('host'));
   bind('fw-instance-add','onclick',()=>openDialog('vps'));
-  $('fw-allow-ssh')?.addEventListener('click',()=>quickAllow(22,'SSH'));
   $('fw-allow-http')?.addEventListener('click',()=>quickAllow(80,'HTTP'));
   $('fw-allow-https')?.addEventListener('click',()=>quickAllow(443,'HTTPS'));
   bind('fw-close','onclick',closeDialog);

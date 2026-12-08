@@ -20,16 +20,35 @@ import (
 	dock "github.com/clofix/filevps/worker/pkg/docker"
 )
 
+type wafEngineState struct {
+	Ready bool
+	Image string
+	Err   string
+}
+
 type Manager struct {
-	mu       sync.Mutex
-	host     string
-	stateDir string
-	results  map[string]dock.Result
-	cancel   map[string]context.CancelFunc
-	statuses dock.Status
-	wafReady bool
-	wafVer   string
-	wafErr   string
+	mu         sync.Mutex
+	host       string
+	stateDir   string
+	results    map[string]dock.Result
+	cancel     map[string]context.CancelFunc
+	statuses   dock.Status
+	wafReady   bool
+	wafVer     string
+	wafErr     string
+	wafEngines map[string]wafEngineState
+	// OnWAFEdgeHold optionally frees/restores a managed-app Basic Auth gateway
+	// so the CRS edge can bind the same published host port.
+	OnWAFEdgeHold func(targetID string, hold bool) error
+}
+
+func wafHostEdgeMode(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "vps", "managed", "managed_app", "cks":
+		return true
+	default:
+		return false
+	}
 }
 
 func New(stateDir string) *Manager {
@@ -344,13 +363,13 @@ func (m *Manager) Run(ctx context.Context, op dock.Operation) {
 	case "security-scan":
 		logs, data, err = m.securityScan(ctx, op.Image)
 	case "waf-enable":
-		if op.WAFMode == "vps" {
+		if wafHostEdgeMode(op.WAFMode) {
 			logs, err = m.wafEnableVPS(ctx, op)
 		} else {
 			logs, err = m.wafEnable(ctx, op)
 		}
 	case "waf-disable":
-		if op.WAFMode == "vps" {
+		if wafHostEdgeMode(op.WAFMode) {
 			logs, err = m.wafDisableVPS(ctx, op)
 		} else {
 			logs, err = m.wafDisable(ctx, op)
@@ -1124,9 +1143,13 @@ func (m *Manager) securityScan(ctx context.Context, image string) (string, any, 
 	return "", data, nil
 }
 
-const dockerWAFImage = "owasp/modsecurity-crs:nginx"
-
 func wafProxyName(targetID string) string { return "clofix-waf-" + targetID }
+
+func dockerWAFImage(engine string) string { return dock.WAFImageForEngine(engine) }
+
+func wafEngineLabel(engine string) string {
+	return "clofix.waf_engine=" + dock.NormalizeWAFEngine(engine)
+}
 
 func dockerWAFOverrides(policy map[string]bool) string {
 	// Mirror FileVPS CRS category → SecRuleRemoveByTag / SecRuleRemoveById mapping.
@@ -1265,15 +1288,21 @@ func (m *Manager) dockerWriteFile(ctx context.Context, dockerHost, container, de
 	return nil
 }
 
-// applyEdgeWAFErrorPages copies CloFix HTML error pages into the CRS proxy and reloads nginx.
-func (m *Manager) applyEdgeWAFErrorPages(ctx context.Context, dockerHost, proxy, targetID string) error {
+// applyEdgeWAFErrorPages copies CloFix HTML error pages into the CRS proxy and reloads the engine.
+func (m *Manager) applyEdgeWAFErrorPages(ctx context.Context, dockerHost, proxy, targetID, engine string) error {
+	if dock.WAFProxyFamily(engine) == dock.WAFEngineApache {
+		return m.applyApacheWAFErrorPages(ctx, dockerHost, proxy, targetID)
+	}
+	return m.applyNginxWAFErrorPages(ctx, dockerHost, proxy, targetID)
+}
+
+func (m *Manager) applyNginxWAFErrorPages(ctx context.Context, dockerHost, proxy, targetID string) error {
 	dir := m.wafDir(targetID)
 	for _, status := range edgeWAFErrorStatuses {
 		raw, err := os.ReadFile(filepath.Join(dir, "clofix-waf-"+status+".html"))
 		if err != nil {
 			raw = []byte(defaultEdgeWAFErrorHTML(status))
 		}
-		// Prefer /var/www/clofix-html (writable); html root path used in snippet.
 		if err := m.dockerWriteFile(ctx, dockerHost, proxy, "/var/www/clofix-html/clofix-waf-"+status+".html", raw); err != nil {
 			return err
 		}
@@ -1294,17 +1323,55 @@ f=/etc/nginx/conf.d/default.conf
 if ! grep -q 'snippets/clofix-error-pages.conf' "$f"; then
   sed -i 's/server {/server {\n    include \/etc\/nginx\/snippets\/clofix-error-pages.conf;/' "$f"
 fi
-# Upstream 403/404/5xx should also use CloFix error pages (ModSecurity denials already do).
 if ! grep -q 'proxy_intercept_errors' "$f"; then
   sed -i 's/location \/ {/location \/ {\n        proxy_intercept_errors on;/' "$f"
 fi
 nginx -t
 nginx -s reload
 `
-	if _, err := m.runOn(ctx, dockerHost, "exec", "-u", "0", proxy, "sh", "-c", inject); err != nil {
+	_, err = m.runOn(ctx, dockerHost, "exec", "-u", "0", proxy, "sh", "-c", inject)
+	return err
+}
+
+func (m *Manager) applyApacheWAFErrorPages(ctx context.Context, dockerHost, proxy, targetID string) error {
+	dir := m.wafDir(targetID)
+	docroot := "/usr/local/apache2/htdocs"
+	for _, status := range edgeWAFErrorStatuses {
+		raw, err := os.ReadFile(filepath.Join(dir, "clofix-waf-"+status+".html"))
+		if err != nil {
+			raw = []byte(defaultEdgeWAFErrorHTML(status))
+		}
+		if err := m.dockerWriteFile(ctx, dockerHost, proxy, docroot+"/clofix-waf-"+status+".html", raw); err != nil {
+			return err
+		}
+	}
+	var conf strings.Builder
+	conf.WriteString("# CloFix edge WAF custom error pages (Apache)\n")
+	for _, status := range edgeWAFErrorStatuses {
+		fmt.Fprintf(&conf, "ErrorDocument %s /clofix-waf-%s.html\n", status, status)
+	}
+	if _, err := m.runOn(ctx, dockerHost, "exec", "-u", "0", proxy, "mkdir", "-p", "/usr/local/apache2/conf/clofix"); err != nil {
 		return err
 	}
-	return nil
+	if err := m.dockerWriteFile(ctx, dockerHost, proxy, "/usr/local/apache2/conf/clofix/error-pages.conf", []byte(conf.String())); err != nil {
+		return err
+	}
+	inject := `set -e
+f=/usr/local/apache2/conf/httpd.conf
+[ -f "$f" ] || f=/etc/apache2/httpd.conf
+[ -f "$f" ] || f=/etc/httpd/conf/httpd.conf
+[ -f "$f" ] || exit 0
+inc='Include /usr/local/apache2/conf/clofix/error-pages.conf'
+if ! grep -q 'clofix/error-pages.conf' "$f"; then
+  echo "$inc" >> "$f"
+fi
+if command -v apachectl >/dev/null 2>&1; then apachectl graceful || apachectl -k graceful
+elif command -v httpd >/dev/null 2>&1; then httpd -k graceful
+else true
+fi
+`
+	_, err := m.runOn(ctx, dockerHost, "exec", "-u", "0", proxy, "sh", "-c", inject)
+	return err
 }
 
 func (m *Manager) ensureWAFNetwork(ctx context.Context) error {
@@ -1316,49 +1383,125 @@ func (m *Manager) ensureWAFNetwork(ctx context.Context) error {
 	return err
 }
 
-// WAFEngineStatus returns cached readiness of the shared OWASP CRS edge engine.
+// WAFEngineStatus returns overall readiness (any engine ready) for legacy heartbeats.
 func (m *Manager) WAFEngineStatus() (ready bool, version, errMsg string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.wafReady, m.wafVer, m.wafErr
 }
 
-// PrepareWAFEngine pulls the CRS image and ensures the clofix-waf network exists.
-// Called once on worker join (and retried) so bindings can activate without reinstalling the engine.
+// WAFEnginesStatus returns per-engine nginx/apache readiness.
+func (m *Manager) WAFEnginesStatus() map[string]wafEngineState {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]wafEngineState{}
+	for k, v := range m.wafEngines {
+		out[k] = v
+	}
+	return out
+}
+
+func (m *Manager) setWAFEngineState(id string, st wafEngineState) {
+	if m.wafEngines == nil {
+		m.wafEngines = map[string]wafEngineState{}
+	}
+	m.wafEngines[id] = st
+	ready := false
+	seenImg := map[string]bool{}
+	var parts []string
+	var firstErr string
+	for _, eng := range dock.WAFEngineIDs() {
+		s := m.wafEngines[eng]
+		if s.Ready {
+			ready = true
+			if s.Image != "" && !seenImg[s.Image] {
+				seenImg[s.Image] = true
+				parts = append(parts, s.Image)
+			}
+		} else if firstErr == "" && s.Err != "" {
+			firstErr = eng + ": " + s.Err
+		}
+	}
+	m.wafReady = ready
+	m.wafVer = strings.Join(parts, ", ")
+	if ready {
+		m.wafErr = ""
+	} else {
+		m.wafErr = firstErr
+	}
+}
+
+func (m *Manager) setAllWAFEngineStates(stForImage func(image string) wafEngineState) {
+	for _, eng := range dock.WAFEngines() {
+		st := stForImage(eng.Image)
+		if st.Image == "" {
+			st.Image = eng.Image
+		}
+		m.setWAFEngineState(eng.ID, st)
+	}
+}
+
+func (m *Manager) pullWAFImage(ctx context.Context, image string) error {
+	if _, err := m.run(ctx, "image", "inspect", image); err == nil {
+		return nil
+	}
+	pullCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	_, err := m.run(pullCtx, "pull", image)
+	return err
+}
+
+// PrepareWAFEngine pulls CRS images for the engine catalog and ensures the clofix-waf network exists.
 func (m *Manager) PrepareWAFEngine(ctx context.Context) {
 	eng := m.EngineInfo(ctx)
 	if !eng.Ready {
-		m.mu.Lock()
-		m.wafReady, m.wafVer, m.wafErr = false, "", "Docker engine not ready"
+		msg := "Docker engine not ready"
 		if eng.Error != "" {
-			m.wafErr = "Docker engine not ready: " + eng.Error
+			msg = "Docker engine not ready: " + eng.Error
 		}
+		m.mu.Lock()
+		m.setAllWAFEngineStates(func(image string) wafEngineState {
+			return wafEngineState{Image: image, Err: msg}
+		})
 		m.mu.Unlock()
 		return
 	}
 	if err := m.ensureWAFNetwork(ctx); err != nil {
+		msg := "WAF network: " + err.Error()
 		m.mu.Lock()
-		m.wafReady, m.wafVer, m.wafErr = false, "", "WAF network: "+err.Error()
+		m.setAllWAFEngineStates(func(image string) wafEngineState {
+			return wafEngineState{Image: image, Err: msg}
+		})
 		m.mu.Unlock()
 		return
 	}
-	if _, err := m.run(ctx, "image", "inspect", dockerWAFImage); err != nil {
+	for _, image := range dock.WAFPullImages() {
 		m.mu.Lock()
-		m.wafReady, m.wafVer, m.wafErr = false, "", "pulling "+dockerWAFImage+"…"
-		m.mu.Unlock()
-		pullCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		_, err = m.run(pullCtx, "pull", dockerWAFImage)
-		cancel()
-		if err != nil {
-			m.mu.Lock()
-			m.wafReady, m.wafVer, m.wafErr = false, "", "pull "+dockerWAFImage+": "+err.Error()
-			m.mu.Unlock()
-			return
+		for _, e := range dock.WAFEngines() {
+			if e.Image == image {
+				m.setWAFEngineState(e.ID, wafEngineState{Image: image, Err: "pulling " + image + "…"})
+			}
 		}
+		m.mu.Unlock()
+		if err := m.pullWAFImage(ctx, image); err != nil {
+			errMsg := "pull " + image + ": " + err.Error()
+			m.mu.Lock()
+			for _, e := range dock.WAFEngines() {
+				if e.Image == image {
+					m.setWAFEngineState(e.ID, wafEngineState{Image: image, Err: errMsg})
+				}
+			}
+			m.mu.Unlock()
+			continue
+		}
+		m.mu.Lock()
+		for _, e := range dock.WAFEngines() {
+			if e.Image == image {
+				m.setWAFEngineState(e.ID, wafEngineState{Ready: true, Image: image})
+			}
+		}
+		m.mu.Unlock()
 	}
-	m.mu.Lock()
-	m.wafReady, m.wafVer, m.wafErr = true, dockerWAFImage, ""
-	m.mu.Unlock()
 	m.healVPSWAFGateways(ctx)
 }
 
@@ -1402,18 +1545,23 @@ func (m *Manager) healVPSWAFGateways(ctx context.Context) {
 	}
 	for _, id := range strings.Fields(list) {
 		raw, err := m.runOn(ctx, host, "inspect", "--format",
-			`{{.Name}}|{{.HostConfig.NetworkMode}}|{{range .Config.Env}}{{println .}}{{end}}`, id)
+			`{{.Name}}|{{.HostConfig.NetworkMode}}|{{index .Config.Labels "clofix.waf_engine"}}|{{range .Config.Env}}{{println .}}{{end}}`, id)
 		if err != nil {
 			continue
 		}
-		parts := strings.SplitN(raw, "|", 3)
-		if len(parts) < 2 {
+		parts := strings.SplitN(raw, "|", 4)
+		if len(parts) < 3 {
 			continue
 		}
 		name := strings.TrimPrefix(strings.TrimSpace(parts[0]), "/")
 		mode := strings.TrimSpace(parts[1])
+		engine := dock.NormalizeWAFEngine(parts[2])
 		backend, port := "", ""
-		for _, line := range strings.Split(parts[2], "\n") {
+		envBlob := ""
+		if len(parts) > 3 {
+			envBlob = parts[3]
+		}
+		for _, line := range strings.Split(envBlob, "\n") {
 			line = strings.TrimSpace(line)
 			if strings.HasPrefix(line, "BACKEND=") {
 				backend = strings.TrimPrefix(line, "BACKEND=")
@@ -1424,10 +1572,17 @@ func (m *Manager) healVPSWAFGateways(ctx context.Context) {
 		}
 		target := strings.TrimPrefix(name, "clofix-waf-")
 		if sameContainerNetwork(mode, want) {
-			// Keep custom error pages present across entrypoint regenerations.
-			if _, err := m.runOn(ctx, host, "exec", "-u", "0", name, "test", "-f", "/var/www/clofix-html/clofix-waf-403.html"); err != nil {
+			needPages := false
+			if dock.WAFProxyFamily(engine) == dock.WAFEngineApache {
+				if _, err := m.runOn(ctx, host, "exec", "-u", "0", name, "test", "-f", "/usr/local/apache2/htdocs/clofix-waf-403.html"); err != nil {
+					needPages = true
+				}
+			} else if _, err := m.runOn(ctx, host, "exec", "-u", "0", name, "test", "-f", "/var/www/clofix-html/clofix-waf-403.html"); err != nil {
+				needPages = true
+			}
+			if needPages {
 				_, _ = m.writeWAFFiles(target, nil, nil)
-				_ = m.applyEdgeWAFErrorPages(ctx, host, name, target)
+				_ = m.applyEdgeWAFErrorPages(ctx, host, name, target, engine)
 			}
 			continue
 		}
@@ -1435,7 +1590,7 @@ func (m *Manager) healVPSWAFGateways(ctx context.Context) {
 			continue
 		}
 		op := dock.Operation{
-			WAFTargetID: target, WAFBackend: backend, WAFMode: "vps",
+			WAFTargetID: target, WAFBackend: backend, WAFMode: "vps", WAFEngine: engine,
 			WAFPorts: []dock.PortPublish{{HostPort: atoiPort(port), ContainerPort: 80, Protocol: "tcp"}},
 		}
 		if op.WAFPorts[0].HostPort < 1 {
@@ -1484,7 +1639,9 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 	if _, err := m.run(ctx, "start", target); err != nil {
 		return logs.String(), err
 	}
-	if _, err := m.pullImage(ctx, dockerWAFImage, nil); err != nil {
+	engine := dock.NormalizeWAFEngine(op.WAFEngine)
+	image := dockerWAFImage(engine)
+	if _, err := m.pullImage(ctx, image, nil); err != nil {
 		logs.WriteString("pull waf image: " + err.Error() + "\n")
 	}
 	backend := op.WAFBackend
@@ -1496,6 +1653,7 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 		"--label", "clofix.docker=1",
 		"--label", "clofix.role=waf",
 		"--label", "clofix.waf_for=" + op.WAFTargetID,
+		"--label", wafEngineLabel(engine),
 		"--network", "clofix-waf",
 		"--restart", "unless-stopped",
 		"-e", "BACKEND="+backend,
@@ -1511,7 +1669,7 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 		}
 		args = append(args, "-p", fmt.Sprintf("%d:8080/%s", p.HostPort, proto))
 	}
-	args = append(args, dockerWAFImage)
+	args = append(args, image)
 	out, err := m.run(ctx, args...)
 	logs.WriteString(out)
 	if err != nil {
@@ -1522,9 +1680,8 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 		return logs.String(), err
 	}
 	_ = ci
-	// Wait briefly for nginx entrypoint before injecting error pages.
 	time.Sleep(2 * time.Second)
-	if err := m.applyEdgeWAFErrorPages(ctx, m.wafEdgeDockerHost(), proxy, op.WAFTargetID); err != nil {
+	if err := m.applyEdgeWAFErrorPages(ctx, m.wafEdgeDockerHost(), proxy, op.WAFTargetID, engine); err != nil {
 		logs.WriteString("error pages: " + err.Error() + "\n")
 	} else {
 		logs.WriteString("applied custom WAF error pages\n")
@@ -1565,14 +1722,23 @@ func (m *Manager) wafUpdate(ctx context.Context, op dock.Operation) (string, err
 	}
 	proxy := wafProxyName(op.WAFTargetID)
 	host := m.host
-	if op.WAFMode != "vps" {
+	if !wafHostEdgeMode(op.WAFMode) {
 		host = m.wafEdgeDockerHost()
 	}
 	var logs strings.Builder
 	if raw, err := os.ReadFile(overrides); err == nil {
 		_ = m.dockerWriteFile(ctx, host, proxy, "/etc/modsecurity.d/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf", raw)
 	}
-	if err := m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID); err != nil {
+	engine := dock.NormalizeWAFEngine(op.WAFEngine)
+	if engine == dock.WAFEngineNginx {
+		// Prefer label from running proxy when update omits engine.
+		if raw, err := m.runOn(ctx, host, "inspect", "--format", `{{index .Config.Labels "clofix.waf_engine"}}`, proxy); err == nil {
+			if v := strings.TrimSpace(raw); v != "" {
+				engine = dock.NormalizeWAFEngine(v)
+			}
+		}
+	}
+	if err := m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID, engine); err != nil {
 		logs.WriteString("error pages: " + err.Error() + "\n")
 	} else {
 		logs.WriteString("applied custom WAF error pages\n")
@@ -1583,8 +1749,8 @@ func (m *Manager) wafUpdate(ctx context.Context, op dock.Operation) (string, err
 	logs.WriteString(out)
 	if err != nil {
 		msg := strings.ToLower(err.Error() + " " + out)
-		if op.WAFMode == "vps" && (strings.Contains(msg, "no such container") || strings.Contains(msg, "no such object")) {
-			logs.WriteString("\nproxy missing - recreating VPS WAF gateway\n")
+		if wafHostEdgeMode(op.WAFMode) && (strings.Contains(msg, "no such container") || strings.Contains(msg, "no such object")) {
+			logs.WriteString("\nproxy missing - recreating host-edge WAF gateway\n")
 			more, recreateErr := m.wafEnableVPS(ctx, op)
 			logs.WriteString(more)
 			return logs.String(), recreateErr
@@ -1592,7 +1758,7 @@ func (m *Manager) wafUpdate(ctx context.Context, op dock.Operation) (string, err
 		return logs.String(), err
 	}
 	time.Sleep(2 * time.Second)
-	_ = m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID)
+	_ = m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID, engine)
 	return logs.String(), nil
 }
 
@@ -1645,7 +1811,16 @@ func (m *Manager) wafEnableVPS(ctx context.Context, op dock.Operation) (string, 
 		return "", err
 	}
 	var logs strings.Builder
-	if err := m.ensureWAFImage(ctx, host, &logs); err != nil {
+	if m.OnWAFEdgeHold != nil && strings.HasPrefix(op.WAFTargetID, "ma-") {
+		if err := m.OnWAFEdgeHold(op.WAFTargetID, true); err != nil {
+			return "", fmt.Errorf("release managed gateway for WAF: %w", err)
+		}
+		logs.WriteString("held managed-app gateway for edge WAF\n")
+		time.Sleep(200 * time.Millisecond)
+	}
+	engine := dock.NormalizeWAFEngine(op.WAFEngine)
+	image := dockerWAFImage(engine)
+	if err := m.ensureWAFImage(ctx, host, engine, &logs); err != nil {
 		return logs.String(), err
 	}
 	netMode, err := m.wafVPSNetworkMode()
@@ -1657,10 +1832,6 @@ func (m *Manager) wafEnableVPS(ctx context.Context, op dock.Operation) (string, 
 	if listen < 1 || listen > 65535 {
 		return "", fmt.Errorf("invalid WAF listen port")
 	}
-	// Overrides path is on the worker FS; product Docker on Desktop may not see it.
-	// Prefer embedding policy via a named volume under state when path is not shareable -
-	// for lab the worker state dir is not mounted into Desktop containers, so skip bind
-	// when the path is not visible to the product daemon (best-effort).
 	args := []string{"run", "-d",
 		"--name", proxy,
 		"--network", netMode,
@@ -1669,6 +1840,7 @@ func (m *Manager) wafEnableVPS(ctx context.Context, op dock.Operation) (string, 
 		"--label", "clofix.role=waf",
 		"--label", "clofix.waf_mode=vps",
 		"--label", "clofix.waf_for=" + op.WAFTargetID,
+		"--label", wafEngineLabel(engine),
 		"-e", "BACKEND="+op.WAFBackend,
 		"-e", fmt.Sprintf("PORT=%d", listen),
 		"-e", "MODSEC_RULE_ENGINE=On",
@@ -1679,16 +1851,15 @@ func (m *Manager) wafEnableVPS(ctx context.Context, op dock.Operation) (string, 
 	} else {
 		logs.WriteString("note: CRS overrides not mounted (worker path not visible to product Docker)\n")
 	}
-	args = append(args, dockerWAFImage)
+	args = append(args, image)
 	out, err := m.runOn(ctx, host, args...)
 	logs.WriteString(out)
 	if err != nil {
 		return logs.String(), err
 	}
-	logs.WriteString(fmt.Sprintf("\nvps WAF gateway %s → %s on :%d (%s)\n", proxy, op.WAFBackend, listen, netMode))
-	// Entrypoint generates nginx conf from PORT; wait then inject CloFix error pages.
+	logs.WriteString(fmt.Sprintf("\nvps WAF gateway %s (%s) → %s on :%d (%s)\n", proxy, engine, op.WAFBackend, listen, netMode))
 	time.Sleep(2 * time.Second)
-	if err := m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID); err != nil {
+	if err := m.applyEdgeWAFErrorPages(ctx, host, proxy, op.WAFTargetID, engine); err != nil {
 		logs.WriteString("error pages: " + err.Error() + "\n")
 	} else {
 		logs.WriteString("applied custom WAF error pages\n")
@@ -1706,7 +1877,15 @@ func (m *Manager) wafDisableVPS(ctx context.Context, op dock.Operation) (string,
 	if err != nil {
 		return out, err
 	}
-	return "removed vps WAF gateway\n" + out, nil
+	logs := "removed vps WAF gateway\n" + out
+	if m.OnWAFEdgeHold != nil && strings.HasPrefix(op.WAFTargetID, "ma-") {
+		if err := m.OnWAFEdgeHold(op.WAFTargetID, false); err != nil {
+			logs += "\nrestore managed gateway: " + err.Error()
+		} else {
+			logs += "\nrestored managed-app gateway"
+		}
+	}
+	return logs, nil
 }
 
 var (
@@ -1720,7 +1899,7 @@ func (m *Manager) wafStats(ctx context.Context, op dock.Operation) (string, any,
 	}
 	proxy := wafProxyName(op.WAFTargetID)
 	host := m.host
-	if op.WAFMode != "vps" {
+	if !wafHostEdgeMode(op.WAFMode) {
 		host = m.wafEdgeDockerHost()
 	}
 	tail := op.LogTail
@@ -2028,11 +2207,12 @@ func (m *Manager) productDockerCanMount(path string) bool {
 	return false
 }
 
-func (m *Manager) ensureWAFImage(ctx context.Context, dockerHost string, logs *strings.Builder) error {
-	if _, err := m.runOn(ctx, dockerHost, "image", "inspect", dockerWAFImage); err == nil {
+func (m *Manager) ensureWAFImage(ctx context.Context, dockerHost, engine string, logs *strings.Builder) error {
+	image := dockerWAFImage(engine)
+	if _, err := m.runOn(ctx, dockerHost, "image", "inspect", image); err == nil {
 		return nil
 	}
-	if out, err := m.runOn(ctx, dockerHost, "pull", dockerWAFImage); err == nil {
+	if out, err := m.runOn(ctx, dockerHost, "pull", image); err == nil {
 		if logs != nil {
 			logs.WriteString(out)
 		}
@@ -2040,7 +2220,7 @@ func (m *Manager) ensureWAFImage(ctx context.Context, dockerHost string, logs *s
 	}
 	// DinD often lacks public DNS in lab; copy from the product Docker host if the image is there.
 	if dockerHost == m.host {
-		if out, err := m.runOn(ctx, m.host, "pull", dockerWAFImage); err != nil {
+		if out, err := m.runOn(ctx, m.host, "pull", image); err != nil {
 			if logs != nil {
 				logs.WriteString(out)
 			}
@@ -2048,15 +2228,15 @@ func (m *Manager) ensureWAFImage(ctx context.Context, dockerHost string, logs *s
 		}
 		return nil
 	}
-	if _, err := m.runOn(ctx, m.host, "image", "inspect", dockerWAFImage); err != nil {
-		if out, err := m.runOn(ctx, m.host, "pull", dockerWAFImage); err != nil {
+	if _, err := m.runOn(ctx, m.host, "image", "inspect", image); err != nil {
+		if out, err := m.runOn(ctx, m.host, "pull", image); err != nil {
 			if logs != nil {
 				logs.WriteString(out)
 			}
 			return fmt.Errorf("pull WAF image: %w", err)
 		}
 	}
-	save := exec.CommandContext(ctx, "docker", "save", dockerWAFImage)
+	save := exec.CommandContext(ctx, "docker", "save", image)
 	save.Env = m.envWithDockerHost(m.host)
 	load := exec.CommandContext(ctx, "docker", "load")
 	load.Env = m.envWithDockerHost(dockerHost)

@@ -409,7 +409,7 @@
   sel.innerHTML='<option value="">None</option>';
   (dockerRegsCache||[]).forEach(r=>{
    const o=document.createElement('option');
-   o.value=r.id;o.textContent=`${r.name} · ${r.server||''}`;
+   o.value=r.id;o.textContent=`${r.name} · ${(r.provider||'custom')} · ${r.server||''}`;
    sel.append(o);
   });
   if(keep&&[...sel.options].some(o=>o.value===keep))sel.value=keep;
@@ -593,14 +593,17 @@
    const it=$('docker-images-table');row(it,['Repository','Tag','ID','Digest'],true);
    images.forEach(i=>row(it,[i.repository||'-',i.tag||'-',(i.id||'').slice(0,12),i.digest||'-']));
    if(!images.length)row(it,['No images reported yet (worker heartbeat).','','','']);
-   const rt=$('docker-registries-table');row(rt,['Name','Server','Username','Actions'],true);
+   const rt=$('docker-registries-table');row(rt,['Name','Provider','Server / region','Username','Actions'],true);
    regs.forEach(reg=>{
     const acts=document.createElement('div');acts.className='row-actions';
     acts.append(action('Edit',()=>openRegistryDialog(reg)));
-    acts.append(action('Delete',async()=>{if(!confirm(`Disconnect registry ${reg.name}?`))return;try{await api('DELETE',`/api/docker/registries/${reg.id}`);note('Registry deleted');await refresh(true);}catch(e){note(e.message);}},'danger small-btn'));
-    row(rt,[reg.name,reg.server,reg.username||'-',acts]);
+    acts.append(action('Pull…',()=>openPullDialog(reg.id)));
+    acts.append(action('Delete',async()=>{if(!confirm(`Remove registry account ${reg.name}?`))return;try{await api('DELETE',`/api/docker/registries/${reg.id}`);note('Registry account deleted');await refresh(true);}catch(e){note(e.message);}},'danger small-btn'));
+    const where=reg.provider==='ecr'?`${reg.region||'-'} · ${reg.account_id||'-'}`:(reg.server||'-');
+    const providerLabel=({dockerhub:'Docker Hub',ecr:'AWS ECR',custom:'Custom'})[reg.provider]||(reg.provider||'Custom');
+    row(rt,[reg.name,providerLabel,where,reg.username||'-',acts]);
    });
-   if(!regs.length)row(rt,['No registries connected.','','','']);
+   if(!regs.length)row(rt,['No registry accounts yet. Add Docker Hub or AWS ECR.','','','','']);
    const gt=$('docker-git-table');row(gt,['Name','Host','Username','Default URL','Actions'],true);
    (gitCreds||[]).forEach(g=>{
     const acts=document.createElement('div');acts.className='row-actions';
@@ -935,44 +938,95 @@
   }catch(e){if(err)err.textContent=e.message;else note(e.message);}
   finally{if(submit)submit.disabled=false;}
  };
- on('docker-image-pull',async()=>{
-  const image=await window.cfPrompt('Image reference (repo:tag)','',{title:'Pull image',label:'Image',confirm:'Pull'});if(!image)return;
-  try{await api('POST','/api/docker/images/pull',{image});note('Pull queued');await refresh(true);}catch(e){note(e.message);}
- });
+ async function openPullDialog(preferredRegistryId){
+  const image=await window.cfPrompt('Image reference (repo:tag)','',{title:'Pull image',label:'Image',confirm:'Next'});
+  if(!image)return;
+  const regs=dockerRegsCache||[];
+  let registry_id='';
+  if(preferredRegistryId)registry_id=preferredRegistryId;
+  else if(regs.length){
+   const choices=regs.map(r=>`${r.id} · ${r.name} (${r.provider||'custom'})`).join('\n');
+   const picked=await window.cfPrompt('Registry account id (blank = public / no auth)',preferredRegistryId||regs[0]?.id||'',{title:'Pull with registry account',label:'Registry account id',confirm:'Pull',hint:choices||'Add an account under Registry accounts first.'});
+   if(picked===null)return;
+   registry_id=String(picked||'').trim();
+   if(registry_id.includes(' · '))registry_id=registry_id.split(' · ')[0].trim();
+  }
+  try{await api('POST','/api/docker/images/pull',{image,registry_id});note(registry_id?'Pull queued with registry account':'Pull queued');await refresh(true);}catch(e){note(e.message);}
+ }
+ on('docker-image-pull',()=>openPullDialog(''));
  on('docker-image-prune',async()=>{try{await api('POST','/api/docker/images/prune',{});note('Prune queued');await refresh(true);}catch(e){note(e.message);}});
- function openRegistryDialog(reg){
+ function syncRegistryProviderFields(){
+  const provider=$('docker-registry-provider')?.value||'custom';
+  document.querySelectorAll('[data-reg-provider]').forEach(el=>{
+   const want=(el.getAttribute('data-reg-provider')||'').split(',');
+   el.hidden=!want.includes(provider);
+  });
+  const userLabel=$('docker-registry-username-label'),passLabel=$('docker-registry-password-label'),hint=$('docker-registry-hint'),server=$('docker-registry-server');
+  if(provider==='dockerhub'){
+   if(userLabel)userLabel.textContent='Docker Hub username';
+   if(passLabel)passLabel.textContent='Access token';
+   if(hint)hint.textContent='Docker Hub: username + personal access token (Account Settings → Security). Used for private image pulls.';
+   if(server)server.value='https://index.docker.io/v1/';
+  }else if(provider==='ecr'){
+   if(userLabel)userLabel.textContent='AWS access key ID';
+   if(passLabel)passLabel.textContent='AWS secret access key';
+   if(hint)hint.textContent='AWS ECR: IAM key must allow ecr:GetAuthorizationToken and pull. CloFix exchanges a short-lived docker login at pull time.';
+  }else{
+   if(userLabel)userLabel.textContent='Username';
+   if(passLabel)passLabel.textContent='Password / token';
+   if(hint)hint.textContent='Custom registry: enter the docker login server URL and credentials.';
+  }
+ }
+ function openRegistryDialog(reg,preset){
   const dlg=$('docker-registry-dialog'),err=$('docker-registry-error');
   if(!dlg)return;
   if(err)err.textContent='';
+  const provider=reg?.provider||preset||'dockerhub';
   $('docker-registry-id').value=reg?.id||'';
-  $('docker-registry-name').value=reg?.name||'';
-  $('docker-registry-server').value=reg?.server||'https://index.docker.io/v1/';
+  if($('docker-registry-provider'))$('docker-registry-provider').value=provider;
+  $('docker-registry-name').value=reg?.name||(provider==='dockerhub'?'docker-hub':provider==='ecr'?'aws-ecr':'registry');
+  $('docker-registry-server').value=reg?.server||(provider==='dockerhub'?'https://index.docker.io/v1/':'');
+  if($('docker-registry-region'))$('docker-registry-region').value=reg?.region||'';
+  if($('docker-registry-account'))$('docker-registry-account').value=reg?.account_id||'';
   $('docker-registry-username').value=reg?.username||'';
   $('docker-registry-password').value='';
-  $('docker-registry-password').placeholder=reg?.id?'Leave blank to keep existing':'Password / token';
-  $('docker-registry-title').textContent=reg?.id?'Edit registry':'Connect registry';
-  $('docker-registry-submit').textContent=reg?.id?'Save changes':'Connect registry';
+  $('docker-registry-password').placeholder=reg?.id?'Leave blank to keep existing':'Secret / token';
+  $('docker-registry-title').textContent=reg?.id?'Edit registry account':'Add registry account';
+  $('docker-registry-submit').textContent=reg?.id?'Save changes':'Save account';
+  syncRegistryProviderFields();
   dlg.showModal();
   $('docker-registry-name')?.focus();
  }
- on('docker-registry-add',()=>openRegistryDialog(null));
+ $('docker-registry-provider')?.addEventListener('change',syncRegistryProviderFields);
+ on('docker-registry-add',()=>openRegistryDialog(null,'custom'));
+ on('docker-registry-hub',()=>openRegistryDialog(null,'dockerhub'));
+ on('docker-registry-ecr',()=>openRegistryDialog(null,'ecr'));
  on('docker-registry-close',()=>$('docker-registry-dialog')?.close());
  $('docker-registry-form')?.addEventListener('submit',async e=>{
   e.preventDefault();
   const err=$('docker-registry-error'),submit=$('docker-registry-submit'),id=$('docker-registry-id')?.value.trim();
+  const provider=$('docker-registry-provider')?.value||'custom';
   const body={
    name:$('docker-registry-name')?.value.trim()||'',
+   provider,
    server:$('docker-registry-server')?.value.trim()||'',
+   region:$('docker-registry-region')?.value.trim()||'',
+   account_id:$('docker-registry-account')?.value.trim()||'',
    username:$('docker-registry-username')?.value.trim()||'',
    password:$('docker-registry-password')?.value||''
   };
-  if(!body.name||!body.server){if(err)err.textContent='Name and server are required.';return;}
+  if(!body.name){if(err)err.textContent='Account name is required.';return;}
+  if(provider==='dockerhub'&&(!body.username||(!id&&!body.password))){if(err)err.textContent='Docker Hub username and access token are required.';return;}
+  if(provider==='ecr'&&(!body.region||!body.account_id||!body.username||(!id&&!body.password))){if(err)err.textContent='ECR needs region, account id, access key id, and secret.';return;}
+  if(provider==='custom'&&!body.server){if(err)err.textContent='Custom registry server is required.';return;}
   if(submit)submit.disabled=true;
   try{
    if(id)await api('PUT',`/api/docker/registries/${id}`,body);
    else await api('POST','/api/docker/registries',body);
    $('docker-registry-dialog')?.close();
-   note(id?'Registry updated':'Registry connected');
+   note(id?'Registry account updated':'Registry account saved');
+   location.hash='#docker-registries';
+   if(typeof window.applySettingsNav==='function')window.applySettingsNav();
    await refresh(true);
   }catch(ex){if(err)err.textContent=ex.message;else note(ex.message);}
   finally{if(submit)submit.disabled=false;}

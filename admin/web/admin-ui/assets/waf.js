@@ -35,28 +35,44 @@
   });
   if([...sel.options].some(o=>o.value===keep))sel.value=keep;
  }
+ function fillEngineSelects(){
+  const catalog=data?.engine_catalog||[];
+  if(!catalog.length)return;
+  ['waf-binding-engine','wafb-engine'].forEach(id=>{
+   const sel=$(id);if(!sel)return;
+   const keep=sel.value||'global';
+   sel.textContent='';
+   catalog.forEach(e=>{
+    const label=(e.label||e.id)+' · '+(e.summary||e.image||e.id);
+    sel.add(new Option(label,e.id));
+   });
+   if([...sel.options].some(o=>o.value===keep))sel.value=keep;
+   else if([...sel.options].some(o=>o.value==='global'))sel.value='global';
+  });
+ }
  function renderEngines(){
   const table=$('waf-engines-table');if(!table)return;
-  row(table,['Worker','Hostname','Status','Engine','Version / error'],true);
+  row(table,['Worker','Hostname','Live','Engine','Status','Image / error'],true);
   const list=data?.engines||[];
-  if(!list.length){row(table,['No workers enrolled','','','','']);return;}
+  if(!list.length){row(table,['No workers enrolled','','','','','']);return;}
   list.forEach(e=>{
    const ready=!!e.ready;
    const badge=document.createElement('span');
    badge.className='badge '+(ready?'RUNNING':(e.error?'FAILED':'STOPPED'));
    badge.textContent=ready?'READY':(e.error?'ERROR':'NOT READY');
-   const detail=ready?(e.version||'owasp/modsecurity-crs:nginx'):(e.error||(e.docker_ready===false?'Docker engine required':'Waiting for worker prepare…'));
+   const eng=e.label||e.engine||'global';
+   const detail=ready?(e.version||e.summary||('owasp/modsecurity-crs:'+(e.proxy||e.engine||'nginx'))):(e.error||(e.docker_ready===false?'Docker engine required':'Waiting for worker prepare…'));
    const live=document.createElement('span');
    live.className='badge '+(e.live?'RUNNING':'STOPPED');
    live.textContent=e.live?'Live':(e.status||'offline');
-   row(table,[e.worker_id,e.hostname||'-',live,badge,detail]);
+   row(table,[e.worker_id,e.hostname||'-',live,eng,badge,detail]);
   });
  }
  function renderBindings(){
   const table=$('waf-bindings-table');if(!table)return;
-  row(table,['Name','Target','Worker','Hits','Blocks','State','Actions'],true);
+  row(table,['Name','Target','Engine','Worker','Hits','Blocks','State','Actions'],true);
   const list=data?.bindings||[];
-  if(!list.length){row(table,['No bindings yet. Create one to activate WAF for a VPS or Docker target.','','','','','','']);return;}
+  if(!list.length){row(table,['No bindings yet. Create one to activate WAF for a VPS or Docker target.','','','','','','','']);return;}
   list.forEach(b=>{
    const actions=document.createElement('div');actions.className='row-actions';
    const open=document.createElement('a');open.className='small-btn';open.href='/waf/bindings/'+encodeURIComponent(b.id);open.textContent='Open';
@@ -89,7 +105,7 @@
    if(b.error){st.title=b.error;st.textContent=(b.state||'FAILED')+' · error';}
    const hits=b.stats!=null?String(b.stats.hits??0):'-';
    const blocks=b.stats!=null?String(b.stats.blocks??0):'-';
-   row(table,[nameLink,target,b.worker_id||'-',hits,blocks,st,actions]);
+   row(table,[nameLink,target,b.engine||'global',b.worker_id||'-',hits,blocks,st,actions]);
   });
  }
  const wafHistKey=id=>'cf_waf_stats_hist_v1_'+id;
@@ -562,7 +578,9 @@
     return;
    }
    if($('wafb-title'))$('wafb-title').textContent=b.name||b.id;
-   if($('wafb-meta'))$('wafb-meta').textContent=`${b.target_kind} · ${b.target_id} · worker ${b.worker_id||'-'}${b.error?' · '+b.error:''}`;
+   if($('wafb-meta'))$('wafb-meta').textContent=`${b.target_kind} · ${b.target_id} · engine ${b.engine||'global'} · worker ${b.worker_id||'-'}${b.error?' · '+b.error:''}`;
+   if($('wafb-engine'))$('wafb-engine').value=b.engine||'global';
+   if($('wafb-engine-save'))$('wafb-engine-save').disabled=b.state==='ACTIVATING'||b.state==='DEACTIVATING';
    const st=$('wafb-state');
    if(st){st.className=stateBadge(b.state).className;st.textContent=b.state||'INACTIVE';}
    if($('wafb-activate'))$('wafb-activate').disabled=b.state==='ACTIVE'||b.state==='ACTIVATING';
@@ -579,6 +597,7 @@
  }
  async function refreshWAF(){
   data=await api('GET','/api/waf');
+  fillEngineSelects();
   if(isList){
    withScroll(()=>{renderEngines();renderBindings();fillTargets();});
   }
@@ -593,6 +612,7 @@
  function openCreate(){
   if($('waf-binding-id'))$('waf-binding-id').value='';
   if($('waf-binding-name'))$('waf-binding-name').value='';
+  if($('waf-binding-engine'))$('waf-binding-engine').value='global';
   if($('waf-binding-activate'))$('waf-binding-activate').checked=true;
   if($('waf-binding-title'))$('waf-binding-title').textContent='New WAF binding';
   if($('waf-binding-save'))$('waf-binding-save').textContent='Create binding';
@@ -610,7 +630,7 @@
    e.preventDefault();
    const kind=$('waf-binding-kind').value, target_id=$('waf-binding-target').value;
    if(!target_id){formMsg('Select a target.');return;}
-   const body={name:($('waf-binding-name').value||'').trim(),target_kind:kind,target_id,activate:!!$('waf-binding-activate')?.checked};
+   const body={name:($('waf-binding-name').value||'').trim(),target_kind:kind,target_id,engine:$('waf-binding-engine')?.value||'global',activate:!!$('waf-binding-activate')?.checked};
    formMsg('Creating…');
    try{
     const created=await api('POST','/api/waf/bindings',body);
@@ -650,6 +670,15 @@
    saveWAFTrafficRange('custom');
   };
   if($('wafb-stats-refresh'))$('wafb-stats-refresh').onclick=()=>{if(editID)refreshStats(editID);};
+  if($('wafb-engine-save'))$('wafb-engine-save').onclick=async()=>{
+   if(!editID)return;
+   const engine=$('wafb-engine')?.value||'global';
+   try{
+    await api('PUT',`/api/waf/bindings/${editID}`,{engine});
+    detailMsg('Engine set to '+engine+' (recreate if active).');
+    await refreshWAF();
+   }catch(e){detailMsg(e.message);}
+  };
   if($('wafb-activate'))$('wafb-activate').onclick=async()=>{
    if(!editID)return;
    try{await api('POST',`/api/waf/bindings/${editID}/activate`,{});detailMsg('Activate queued.');await refreshWAF();}catch(e){detailMsg(e.message);}

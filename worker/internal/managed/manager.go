@@ -183,10 +183,15 @@ func (m *Manager) Apply(op proto.Operation) (resultErr error) {
 			return err
 		}
 		return m.start(a)
+	case "edge-waf-hold":
+		return m.holdGatewayLocked(spec.ID)
+	case "edge-waf-release":
+		return m.releaseGatewayLocked(spec.ID)
 	case "delete":
 		if err := m.stop(a); err != nil {
 			return err
 		}
+		_ = os.Remove(m.gatewayHoldPath(spec.ID))
 		if server := m.gateways[spec.ID]; server != nil {
 			_ = server.Close()
 			delete(m.gateways, spec.ID)
@@ -420,7 +425,63 @@ func (m *Manager) stop(a *record) error {
 	_ = syscall.Unmount(filepath.Join(m.path(a.Spec.ID), "root"), syscall.MNT_DETACH)
 	return m.save(a)
 }
+func (m *Manager) gatewayHoldPath(id string) string {
+	return filepath.Join(m.path(id), "edge-waf.hold")
+}
+
+func (m *Manager) gatewayHeld(id string) bool {
+	_, err := os.Stat(m.gatewayHoldPath(id))
+	return err == nil
+}
+
+func (m *Manager) holdGatewayLocked(id string) error {
+	if _, ok := m.apps[id]; !ok {
+		return fmt.Errorf("managed app not found on worker")
+	}
+	if err := os.WriteFile(m.gatewayHoldPath(id), []byte("1\n"), 0600); err != nil {
+		return err
+	}
+	if server := m.gateways[id]; server != nil {
+		_ = server.Close()
+		delete(m.gateways, id)
+	}
+	return nil
+}
+
+func (m *Manager) releaseGatewayLocked(id string) error {
+	a, ok := m.apps[id]
+	if !ok {
+		return fmt.Errorf("managed app not found on worker")
+	}
+	_ = os.Remove(m.gatewayHoldPath(id))
+	if a.Status.Desired == "running" {
+		return m.gateway(a)
+	}
+	return nil
+}
+
+// HoldGateway closes the Basic Auth edge so OWASP CRS can bind the published port.
+func (m *Manager) HoldGateway(id string) error {
+	m.Lock()
+	defer m.Unlock()
+	return m.holdGatewayLocked(id)
+}
+
+// ReleaseGateway restores the Basic Auth edge after WAF is removed.
+func (m *Manager) ReleaseGateway(id string) error {
+	m.Lock()
+	defer m.Unlock()
+	return m.releaseGatewayLocked(id)
+}
+
 func (m *Manager) gateway(a *record) error {
+	if m.gatewayHeld(a.Spec.ID) {
+		if server := m.gateways[a.Spec.ID]; server != nil {
+			_ = server.Close()
+			delete(m.gateways, a.Spec.ID)
+		}
+		return nil
+	}
 	if m.gateways[a.Spec.ID] != nil {
 		return nil
 	}
@@ -490,6 +551,11 @@ func (m *Manager) Reconcile() {
 			}
 			if !m.CG.Alive(a.Spec.ID) && time.Since(a.LastStart) > 30*time.Second {
 				_ = m.start(a)
+			} else if m.gatewayHeld(a.Spec.ID) {
+				if server := m.gateways[a.Spec.ID]; server != nil {
+					_ = server.Close()
+					delete(m.gateways, a.Spec.ID)
+				}
 			} else {
 				_ = m.gateway(a)
 			}

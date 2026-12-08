@@ -61,18 +61,24 @@ func (s *Server) getSSHSecureStatus(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "status unavailable")
 		return
 	}
-	host := "127.0.0.1"
-	cmd := ""
-	if inst.Spec.SSHPort > 0 {
-		cmd = "ssh -p " + strconv.Itoa(inst.Spec.SSHPort) + " root@" + host
+	if keys, err := s.connectX().ListPairing(id); err == nil {
+		bundle.ConnectXPairing = publicPairingList(keys)
 	}
+	cxCfg := connectXPublicClientConfig()
 	writeJSON(w, 200, map[string]any{
 		"instance_id": id,
 		"connection": map[string]any{
-			"host": host, "port": inst.Spec.SSHPort, "command": cmd,
-			"note": "Host-controlled SSH gateway requires dashboard OTP after primary key/password auth.",
+			"host": "", "port": 0, "command": cxCfg["client_command"],
+			"note": "ConnectX only — no public SSH. Copy pairing key, run clofix, then dashboard OTP.",
 		},
 		"status": bundle,
+		"connectx": map[string]any{
+			"pairing_keys":  bundle.ConnectXPairing,
+			"client":        cxCfg["client_command"],
+			"client_config": cxCfg,
+			"usage":         cxCfg["usage"],
+			"ip_blocks":     publicConnectXIPBlocks(s.connectX().ListBlockedIPs(id)),
+		},
 	})
 }
 
@@ -169,7 +175,17 @@ func (s *Server) generateSSHSecureOTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "secure SSH access is disabled for this VPS")
 		return
 	}
-	code, chal, err := s.sshSecure().GenerateOTP(in.ChallengeID, p.UserID, inst.AccountID, id)
+	otpMin, otpAttempts := 0, 0
+	if chalPeek, err := s.sshSecure().Repo.GetChallenge(in.ChallengeID); err == nil && strings.EqualFold(chalPeek.AuthMethod, "connectx") {
+		zt := connectXZT(inst.Spec)
+		otpMin = zt.Auth.OTPExpiryMinutes
+		otpAttempts = zt.Auth.OTPAttempts
+		// Admin OTP issuance is the approval gate (admin_approval always|risk + new-device reauth).
+		if dev := connectXDeviceClientID(chalPeek.Username, ""); dev != "" {
+			s.connectX().AllowDevice(id, dev)
+		}
+	}
+	code, chal, err := s.sshSecure().GenerateOTPWithPolicy(in.ChallengeID, p.UserID, inst.AccountID, id, otpMin, otpAttempts)
 	if err != nil {
 		fail(w, sshsecure.HTTPStatus(err), sshsecure.FormatError(err))
 		return
@@ -219,11 +235,14 @@ func (s *Server) revokeSSHSecureSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p := principalFrom(r)
+	relaySID := strings.TrimSpace(sess.RelaySessionID)
 	sess, err = s.sshSecure().RevokeSession(sid, p.UserID, "dashboard_revoke")
 	if err != nil {
 		fail(w, sshsecure.HTTPStatus(err), sshsecure.FormatError(err))
 		return
 	}
+	// Emergency kill: drop live ConnectX relay tunnel immediately.
+	s.closeRelaySession(relaySID)
 	if inst.WorkerID != "" {
 		spec := inst.Spec
 		_ = s.Store.QueueOp(inst.WorkerID, proto.Operation{
@@ -232,8 +251,10 @@ func (s *Server) revokeSSHSecureSession(w http.ResponseWriter, r *http.Request) 
 			SSHSessionID: sid,
 		})
 	}
-	s.audit(r, "instance.ssh_session.revoke", id, "ok", map[string]any{"session_id": sid})
-	writeJSON(w, 200, map[string]any{"session": sess})
+	s.audit(r, "instance.ssh_session.revoke", id, "ok", map[string]any{
+		"session_id": sid, "relay_session_id": relaySID, "killed": relaySID != "",
+	})
+	writeJSON(w, 200, map[string]any{"session": sess, "relay_killed": relaySID != ""})
 }
 
 // ---- worker mTLS API ----

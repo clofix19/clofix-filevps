@@ -45,6 +45,10 @@ func (p *Postgres) EnsureSchema() error {
 			actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
 			source_ip TEXT NOT NULL DEFAULT '', detail JSONB)`,
 		`CREATE INDEX IF NOT EXISTS cf_ssh_access_events_instance_at ON cf_ssh_access_events(instance_id, at DESC)`,
+		`ALTER TABLE cf_ssh_sessions ADD COLUMN IF NOT EXISTS access_minutes INT NOT NULL DEFAULT 0`,
+		`ALTER TABLE cf_ssh_sessions ADD COLUMN IF NOT EXISTS relay_session_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE cf_ssh_access_events ADD COLUMN IF NOT EXISTS prev_hash TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE cf_ssh_access_events ADD COLUMN IF NOT EXISTS event_hash TEXT NOT NULL DEFAULT ''`,
 	}
 	for _, stmt := range stmts {
 		if _, err := p.db.Exec(stmt); err != nil {
@@ -234,12 +238,16 @@ func (p *Postgres) ExpireStale(now time.Time) error {
 func (p *Postgres) SaveSession(s Session) error {
 	_, err := p.db.Exec(`INSERT INTO cf_ssh_sessions(
 		id,account_id,instance_id,worker_id,challenge_id,username,source_ip,key_fingerprint,authorized_by,
-		write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+		write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason,
+		access_minutes,relay_session_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 		ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,last_seen_at=EXCLUDED.last_seen_at,
-		idle_expires_at=EXCLUDED.idle_expires_at,revoked_at=EXCLUDED.revoked_at,revoke_reason=EXCLUDED.revoke_reason`,
+		expires_at=EXCLUDED.expires_at,idle_expires_at=EXCLUDED.idle_expires_at,
+		revoked_at=EXCLUDED.revoked_at,revoke_reason=EXCLUDED.revoke_reason,
+		access_minutes=EXCLUDED.access_minutes,relay_session_id=EXCLUDED.relay_session_id`,
 		s.ID, s.AccountID, s.InstanceID, s.WorkerID, s.ChallengeID, s.Username, s.SourceIP, s.KeyFingerprint, s.AuthorizedBy,
-		s.WriteLayer, s.Status, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.IdleExpiresAt, s.RevokedAt, s.RevokeReason)
+		s.WriteLayer, s.Status, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.IdleExpiresAt, s.RevokedAt, s.RevokeReason,
+		s.AccessMinutes, s.RelaySessionID)
 	return err
 }
 
@@ -248,7 +256,8 @@ func scanSession(s interface{ Scan(...any) error }) (Session, error) {
 	var revoked sql.NullTime
 	err := s.Scan(&sess.ID, &sess.AccountID, &sess.InstanceID, &sess.WorkerID, &sess.ChallengeID, &sess.Username,
 		&sess.SourceIP, &sess.KeyFingerprint, &sess.AuthorizedBy, &sess.WriteLayer, &sess.Status,
-		&sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt, &sess.IdleExpiresAt, &revoked, &sess.RevokeReason)
+		&sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt, &sess.IdleExpiresAt, &revoked, &sess.RevokeReason,
+		&sess.AccessMinutes, &sess.RelaySessionID)
 	if err != nil {
 		return sess, err
 	}
@@ -261,7 +270,8 @@ func scanSession(s interface{ Scan(...any) error }) (Session, error) {
 
 func (p *Postgres) GetSession(id string) (Session, error) {
 	row := p.db.QueryRow(`SELECT id,account_id,instance_id,worker_id,challenge_id,username,source_ip,key_fingerprint,
-		authorized_by,write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason
+		authorized_by,write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason,
+		COALESCE(access_minutes,0),COALESCE(relay_session_id,'')
 		FROM cf_ssh_sessions WHERE id=$1`, id)
 	s, err := scanSession(row)
 	if err == sql.ErrNoRows {
@@ -278,7 +288,8 @@ func (p *Postgres) ListSessions(instanceID string, statuses []string, limit int)
 		statuses = []string{}
 	}
 	rows, err := p.db.Query(`SELECT id,account_id,instance_id,worker_id,challenge_id,username,source_ip,key_fingerprint,
-		authorized_by,write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason
+		authorized_by,write_layer,status,created_at,last_seen_at,expires_at,idle_expires_at,revoked_at,revoke_reason,
+		COALESCE(access_minutes,0),COALESCE(relay_session_id,'')
 		FROM cf_ssh_sessions WHERE instance_id=$1 AND (cardinality($2::text[])=0 OR status = ANY($2))
 		ORDER BY created_at DESC LIMIT $3`, instanceID, statuses, limit)
 	if err != nil {
@@ -329,9 +340,9 @@ func (p *Postgres) AddEvent(e AccessEvent) error {
 	if e.Detail != "" {
 		detail = e.Detail
 	}
-	_, err := p.db.Exec(`INSERT INTO cf_ssh_access_events(at,account_id,instance_id,challenge_id,session_id,actor,action,result,source_ip,detail)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		e.At, e.AccountID, e.InstanceID, e.ChallengeID, e.SessionID, e.Actor, e.Action, e.Result, e.SourceIP, detail)
+	_, err := p.db.Exec(`INSERT INTO cf_ssh_access_events(at,account_id,instance_id,challenge_id,session_id,actor,action,result,source_ip,detail,prev_hash,event_hash)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		e.At, e.AccountID, e.InstanceID, e.ChallengeID, e.SessionID, e.Actor, e.Action, e.Result, e.SourceIP, detail, e.PrevHash, e.EventHash)
 	return err
 }
 

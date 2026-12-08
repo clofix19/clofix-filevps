@@ -1,8 +1,9 @@
 (()=>{
  if(page!=='kubernetes')return;
  const get=id=>document.getElementById(id),message=text=>{const el=get('cks-message');if(el)el.textContent=text;};
- let state={clusters:[],jobs:[],ready_workers:[],supported_versions:['1.31','1.32'],filevps_report:[]},catalog={load_balancers:[],volumes:[],efs:[],s3:[],vps:[]},selected=document.body.dataset.instanceId||'',watchedJob='',busy=false,editingResource=false;
+ let state={clusters:[],jobs:[],ready_workers:[],supported_versions:['1.31','1.32'],filevps_report:[]},catalog={load_balancers:[],volumes:[],efs:[],s3:[],vps:[],databases:[],registries:[]},selected=document.body.dataset.instanceId||'',watchedJob='',busy=false,editingResource=false;
  const cluster=()=>state.clusters.find(item=>item.id===selected);
+ window.cksSelectedClusterId=()=>selected||'';
  const action=(label,handler,kind='small-btn')=>{const button=document.createElement('button');button.type='button';button.className=kind;button.textContent=label;button.onclick=async()=>{button.disabled=true;try{await handler();}catch(error){message(error.message);}finally{button.disabled=false;}};return button;};
  const nsValue=()=>get('cks-ns-filter')?.value||'';
  const inNs=item=>!nsValue()||item===nsValue()||item?.namespace===nsValue();
@@ -74,14 +75,108 @@
    else if(typeof window.updateTopbarMeta==='function')window.updateTopbarMeta();
   }
  }
+
+ function goCksSection(hash){
+  location.hash=hash;
+  if(typeof window.applySettingsNav==='function')window.applySettingsNav();
+ }
+ function openClusterMonitor(id){
+  selectCluster(id);
+  goCksSection('#cks-monitor');
+  render();
+ }
+ function fillClusterSelect(){
+  const select=get('cks-cluster-select');if(!select)return;
+  const keep=selected||select.value;
+  select.replaceChildren(new Option(state.clusters.length?'Select cluster…':'No clusters yet',''));
+  state.clusters.forEach(item=>select.append(new Option(`${item.name} · ${item.state}`,item.id)));
+  if(keep&&[...select.options].some(o=>o.value===keep))select.value=keep;
+  else if(state.clusters.length){select.value=state.clusters[0].id;selected=select.value;}
+  if(get('cks-active-note')){
+   const cur=cluster();
+   get('cks-active-note').textContent=cur?`Managing ${cur.name} (${cur.id}). Use the side menu for monitor, nodes, resources, Helm, backups and jobs.`:'Select a cluster to manage and monitor from every section.';
+  }
+ }
+ function renderNodeTable(tableId,current){
+  const nodes=get(tableId);if(!nodes||!current)return;
+  row(nodes,['Role','Worker','CPU','RAM','Disk','State','Actions'],true);
+  const liveNodes=(current.nodes||[]).filter(node=>node.state!=='DELETED');
+  if(!liveNodes.length){row(nodes,['No nodes.','','','','','','']);return;}
+  liveNodes.forEach(node=>{
+   const actions=document.createElement('div');actions.className='row-actions';
+   actions.append(action('Update',()=>openNodeForm(node)));
+   row(nodes,[node.role,node.hostname||node.worker_id,node.cpu||current.node_pool?.cpu||'-',node.ram_mb||current.node_pool?.ram_mb||'-',node.disk_mb||current.node_pool?.disk_mb||'-',badge(node.state),actions]);
+  });
+ }
+ function renderMonitor(current){
+  const inv=current?.inventory||{};
+  const pods=inv.pods||[];
+  const running=pods.filter(p=>String(p.phase||'').toLowerCase()==='running').length;
+  const bad=pods.filter(p=>{
+   const ph=String(p.phase||'').toLowerCase();
+   return ph&&ph!=='running'&&ph!=='succeeded' || Number(p.restarts||0)>=5;
+  });
+  const workloads=[...(inv.deployments||[]),...(inv.stateful_sets||[]),...(inv.daemon_sets||[])];
+  const notReady=workloads.filter(w=>Number(w.ready||0)<Number(w.replicas||0));
+  const readyOk=workloads.filter(w=>Number(w.replicas||0)===0||Number(w.ready||0)>=Number(w.replicas||0)).length;
+  const restarts=pods.reduce((n,p)=>n+Number(p.restarts||0),0);
+  if(get('cks-mon-pods-run'))get('cks-mon-pods-run').textContent=String(running);
+  if(get('cks-mon-pods-bad'))get('cks-mon-pods-bad').textContent=String(bad.length);
+  if(get('cks-mon-ready'))get('cks-mon-ready').textContent=workloads.length?`${readyOk}/${workloads.length}`:'0/0';
+  if(get('cks-mon-restarts'))get('cks-mon-restarts').textContent=String(restarts);
+  if(get('cks-mon-pods-note'))get('cks-mon-pods-note').textContent=current?`${pods.length} pods total`:'No cluster selected';
+  if(get('cks-monitor-meta'))get('cks-monitor-meta').textContent=current?`${current.name} · ${current.id}`:'Select a cluster to watch pod and workload health.';
+  if(get('cks-nodes-meta'))get('cks-nodes-meta').textContent=current?`Nodes for ${current.name}`:'Select a cluster to manage nodes.';
+  // overview metrics for selected cluster
+  if(get('cks-ov-pods-run'))get('cks-ov-pods-run').textContent=current?String(running):'-';
+  if(get('cks-ov-pods-bad'))get('cks-ov-pods-bad').textContent=current?String(bad.length):'-';
+  if(get('cks-ov-deploy'))get('cks-ov-deploy').textContent=current?(workloads.length?`${readyOk}/${workloads.length}`:'0/0'):'-';
+  if(get('cks-ov-svc'))get('cks-ov-svc').textContent=current?String((inv.services||[]).length):'-';
+  if(get('cks-ov-nodes'))get('cks-ov-nodes').textContent=current?String((current.nodes||[]).filter(n=>n.state!=='DELETED').length):'-';
+  const failedJobs=(state.jobs||[]).filter(j=>j.state==='FAILED'&&(!selected||j.cluster_id===selected)).length;
+  if(get('cks-ov-jobs-fail'))get('cks-ov-jobs-fail').textContent=String(failedJobs);
+  if(get('cks-overview-hint'))get('cks-overview-hint').textContent=current?`Active cluster ${current.name}: open Monitoring for live pod health, or Resources to manage workloads.`:'Create or select a cluster, then use Monitoring and Resources.';
+  const podTable=get('cks-monitor-pods');
+  if(podTable){
+   row(podTable,['Namespace','Pod','Phase','Restarts','Node','Actions'],true);
+   if(!current)row(podTable,['Select a cluster.','','','','','']);
+   else if(!bad.length)row(podTable,['No problem pods.','','','','','']);
+   else bad.forEach(pod=>{
+    const actions=document.createElement('div');actions.className='row-actions';
+    actions.append(action('Logs',async()=>{goCksSection('#cks-workloads');activateCksResourceTab('logs');watch(await api('GET',`/api/v1/kubernetes/clusters/${current.id}/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs`));message('Log request queued.');}));
+    actions.append(action('Resources',()=>openClusterResources(current.id)));
+    row(podTable,[pod.namespace,pod.name,pod.phase||'-',pod.restarts||0,pod.node||'-',actions]);
+   });
+  }
+  const wlTable=get('cks-monitor-workloads');
+  if(wlTable){
+   row(wlTable,['Kind','Namespace','Name','Ready','Actions'],true);
+   if(!current)row(wlTable,['Select a cluster.','','','','']);
+   else if(!notReady.length)row(wlTable,['All watched workloads are ready.','','','','']);
+   else notReady.forEach(item=>{
+    const actions=document.createElement('div');actions.className='row-actions';
+    actions.append(action('Manage',()=>openClusterResources(current.id)));
+    row(wlTable,[item.kind||'Workload',item.namespace,item.name,`${item.ready||0}/${item.replicas||0}`,actions]);
+   });
+  }
+  const evTable=get('cks-monitor-events');
+  if(evTable){
+   row(evTable,['When','Level','Message'],true);
+   const events=(current?.events||[]).slice().reverse().slice(0,12);
+   if(!current)row(evTable,['Select a cluster.','','']);
+   else if(!events.length)row(evTable,['No recent events.','','']);
+   else events.forEach(event=>row(evTable,[event.at?new Date(event.at).toLocaleString():'-',event.level||'info',event.message||'']));
+  }
+ }
  function openClusterResources(id){
   selectCluster(id);
-  location.hash='#cks-workloads';
-  if(typeof window.applySettingsNav==='function')window.applySettingsNav();
+  goCksSection('#cks-workloads');
   render();
  }
  async function downloadKubeconfig(){
   const current=cluster();if(!current){message('Select a cluster first.');return;}
+  const lab=(state.ready_workers||[]).some(worker=>worker.lab_mode)||!state.production_gate?.real_kubeadm_workers;
+  if(lab){message('Lab CKS has no real kubeconfig. Install a production CKS worker (kubeadm) to download admin.conf.');return;}
   const response=await fetch(`/api/v1/kubernetes/clusters/${current.id}/kubeconfig`,{credentials:'include',cache:'no-store'});
   if(!response.ok){let problem={};try{problem=await response.json();}catch(e){}message(problem.error||'Kubeconfig is not available');return;}
   const blob=await response.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=current.id+'.kubeconfig';link.click();URL.revokeObjectURL(url);
@@ -114,18 +209,22 @@
    compat.textContent=workers?(gate.reason||(state.production_ready?'Production gate: ready.':'Lab CKS ready - manage clusters below.')):'Clusters stay listed from inventory; create/scale need a live CKS worker.';
   }
   create.disabled=!(state.ready_workers||[]).length;create.title=create.disabled?'A CKS-ready worker is required.':'';
+  fillClusterSelect();
+  if(get('cks-create-inline')){get('cks-create-inline').disabled=create.disabled;get('cks-create-inline').title=create.title;}
   const table=get('cks-clusters-table');row(table,['Name','Version','Mode','Nodes','Status','Actions'],true);
   if(!state.clusters.length)row(table,['No clusters yet. Use Create cluster.','','','','','']);
   state.clusters.forEach(item=>{
    const actions=document.createElement('div');actions.className='row-actions';
-   actions.append(action('Open',()=>{selectCluster(item.id);render();}));
-   actions.append(action('Resources',()=>openClusterResources(item.id)));
-   actions.append(action('Kubeconfig',async()=>{selectCluster(item.id);await downloadKubeconfig();}));
+   actions.append(action('Open',()=>{selectCluster(item.id);fillClusterSelect();render();}));
+   actions.append(action('Monitor',()=>openClusterMonitor(item.id)));
+   actions.append(action('Manage',()=>openClusterResources(item.id)));
+   if(!lab)actions.append(action('Kubeconfig',async()=>{selectCluster(item.id);await downloadKubeconfig();}));
    actions.append(action('Edit',()=>openEditCluster(item)));
    row(table,[item.name,item.version,item.infrastructure_mode,(item.nodes||[]).length||item.node_pool?.count||0,badge(item.state),actions]);
   });
   const current=cluster();
   get('cks-cluster-panel').hidden=!current;
+  if(!current){renderMonitor(null);const nt=get('cks-nodes-page-table');if(nt)row(nt,['Role','Worker','CPU','RAM','Disk','State','Actions'],true),row(nt,['Select a cluster.','','','','','','']);}
   if(current){
    get('cks-cluster-title').textContent=current.name;
    get('cks-cluster-meta').textContent=`${current.id} · control plane ${current.control_plane_worker_id||'-'}`;
@@ -135,12 +234,10 @@
    const liveNodes=(current.nodes||[]).filter(node=>node.state!=='DELETED');
    get('cks-metric-nodes').textContent=String(liveNodes.length)+(current.ha?' · HA':'');
    get('cks-toggle-protection').textContent=current.delete_protection?'Disable delete protection':'Enable delete protection';
-   const nodes=get('cks-nodes-table');row(nodes,['Role','Worker','CPU','RAM','Disk','State','Actions'],true);
-   liveNodes.forEach(node=>{
-    const actions=document.createElement('div');actions.className='row-actions';
-    actions.append(action('Update',()=>openNodeForm(node)));
-    row(nodes,[node.role,node.hostname||node.worker_id,node.cpu||current.node_pool?.cpu||'-',node.ram_mb||current.node_pool?.ram_mb||'-',node.disk_mb||current.node_pool?.disk_mb||'-',badge(node.state),actions]);
-   });
+   if(get('cks-download-kubeconfig')){get('cks-download-kubeconfig').disabled=!!lab;get('cks-download-kubeconfig').title=lab?'Lab CKS has no real kubeconfig':'';}
+   renderNodeTable('cks-nodes-table',current);
+   renderNodeTable('cks-nodes-page-table',current);
+   renderMonitor(current);
    fillNsFilter(current);
    const nsTable=get('cks-ns-table');row(nsTable,['Name','Actions'],true);
    const nsList=current.inventory?.namespaces||[];
@@ -199,7 +296,7 @@
    workloadRows(get('cks-sa-table'),['Namespace','Name','Actions'],current.inventory?.service_accounts,'No service accounts.',item=>[item.namespace,item.name,resourceActions('ServiceAccount',item)]);
    const attached=get('cks-integrate-table');row(attached,['Kind','CloFix resource','Kubernetes','Namespace','Status','URL'],true);
    const integrations=current.integrations||[];
-   if(!integrations.length)row(attached,['No CloFix LB, VPS, volume, EFS, S3 or database attachments yet.','','','','','']);
+   if(!integrations.length)row(attached,['No CloFix LB, VPS, volume, EFS, S3, database or registry attachments yet.','','','','','']);
    integrations.forEach(item=>row(attached,[item.kind,item.name||item.resource_id,item.k8s_kind+'/'+item.k8s_name,item.namespace||'default',item.status||'-',item.url||'']));
    get('cks-logs').textContent=current.inventory?.logs||'Select a pod to request logs.';
    const pools=get('cks-pools-table');row(pools,['Name','Kind','Count','CPU','RAM','Disk','Actions'],true);
@@ -249,7 +346,7 @@
    try{
     state=await api('GET','/api/v1/kubernetes');
     if((!selected||!cluster())&&state.clusters?.length)selected=state.clusters[0].id;
-    if(selected){try{catalog=await api('GET',`/api/v1/kubernetes/clusters/${selected}/catalog`);}catch(e){catalog={load_balancers:[],volumes:[],efs:[],s3:[],vps:[]};}}
+    if(selected){try{catalog=await api('GET',`/api/v1/kubernetes/clusters/${selected}/catalog`);}catch(e){catalog={load_balancers:[],volumes:[],efs:[],s3:[],vps:[],databases:[],registries:[]};}}
     const gate=get('cks-gate-note');
     if(gate&&state.production_gate?.reason)gate.textContent=state.production_gate.reason;
     render();
@@ -260,7 +357,21 @@
  }
  try{
  get('cks-create').onclick=()=>{fillWorkers();get('cks-create-dialog').showModal();};
+ get('cks-create-inline')?.addEventListener('click',()=>get('cks-create')?.click());
  get('cks-refresh').onclick=refresh;
+ get('cks-monitor-refresh')?.addEventListener('click',refresh);
+ get('cks-nodes-refresh')?.addEventListener('click',refresh);
+ get('cks-jobs-refresh')?.addEventListener('click',refresh);
+ get('cks-cluster-select')?.addEventListener('change',()=>{selectCluster(get('cks-cluster-select').value);refresh();});
+ const jump=(hash)=>()=>{if(!cluster()&&state.clusters.length)selectCluster(state.clusters[0].id);goCksSection(hash);render();};
+ get('cks-goto-monitor')?.addEventListener('click',jump('#cks-monitor'));
+ get('cks-goto-terminal')?.addEventListener('click',jump('#cks-terminal'));
+ get('cks-goto-resources')?.addEventListener('click',jump('#cks-workloads'));
+ get('cks-overview-monitor')?.addEventListener('click',jump('#cks-monitor'));
+ get('cks-overview-clusters')?.addEventListener('click',()=>goCksSection('#cks-clusters'));
+ get('cks-cluster-goto-monitor')?.addEventListener('click',jump('#cks-monitor'));
+ get('cks-cluster-goto-resources')?.addEventListener('click',jump('#cks-workloads'));
+ get('cks-cluster-goto-nodes')?.addEventListener('click',jump('#cks-nodes'));
  ['cks-nodes','cks-cpu','cks-ram','cks-disk'].forEach(id=>get(id)?.addEventListener('input',estimate));
  get('cks-create-form').onsubmit=async event=>{
   event.preventDefault();
@@ -368,14 +479,27 @@
  };
  function fillAttachOptions(){
   const kind=get('cks-attach-kind').value,select=get('cks-attach-id');
-  const key={lb:'load_balancers',vps:'vps',volume:'volumes',efs:'efs',s3:'s3'}[kind]||kind;
+  const key={lb:'load_balancers',vps:'vps',volume:'volumes',efs:'efs',s3:'s3',database:'databases',registry:'registries'}[kind]||kind;
   const items=catalog[key]||[];
   select.replaceChildren();
   if(!items.length)select.append(new Option('No '+kind+' in this account',''));
   items.forEach(item=>select.append(new Option(item.name||item.bucket||item.id,item.id)));
  }
  get('cks-ns-filter')?.addEventListener('change',render);
- function syncResourceForm(){
+ function fillPullSecretOptions(selectedName){
+  const select=get('cks-res-pull-secret');
+  if(!select)return;
+  const current=cluster();
+  const secrets=[];
+  (current?.integrations||[]).forEach(item=>{
+   if(String(item.kind||'').toLowerCase()==='registry' && item.k8s_name)secrets.push({name:item.k8s_name,label:(item.name||item.resource_id||item.k8s_name)+' · '+item.k8s_name});
+  });
+  const keep=selectedName||select.value||'';
+  select.replaceChildren(new Option('(default SA / none)',''));
+  secrets.forEach(item=>select.append(new Option(item.label,item.name)));
+  if(keep && [...select.options].some(o=>o.value===keep))select.value=keep;
+ }
+  function syncResourceForm(){
   const kind=get('cks-res-kind').value;
   get('cks-resource-dialog').querySelectorAll('[data-cks-kind]').forEach(group=>{
    const visible=group.dataset.cksKind.split(',').includes(kind);
@@ -388,7 +512,7 @@
   if(data)data.firstChild.textContent=kind==='secret'?'Secret data (KEY=value; sec: refs OK)':'Config data (KEY=value per line)';
   const hints={
    namespace:'Creates a Kubernetes namespace.',
-   deployment:'Runs a container replica set. Image, replicas and port apply to the pod template.',
+   deployment:'Runs a container replica set. Image, replicas, port and optional image pull secret (Hub/ECR) apply to the pod template.',
    statefulset:'Ordered pods with stable names. Replicas, image and port apply.',
    daemonset:'One pod per node.',
    service:'Exposes pods that match the app label.',
@@ -404,6 +528,7 @@
    serviceaccount:'Creates a ServiceAccount in the selected namespace.'
   };
   get('cks-res-hint').textContent=hints[kind]||'Choose a kind to see the matching fields.';
+  fillPullSecretOptions();
  }
  function resetResourceForm(){
   editingResource=false;
@@ -423,6 +548,7 @@
   get('cks-res-storage').value='1Gi';
   get('cks-res-schedule').value='0 * * * *';
   get('cks-res-data').value='';
+  if(get('cks-res-pull-secret'))get('cks-res-pull-secret').value='';
   syncResourceForm();
  }
  function openResourceForm(kind,item){
@@ -458,7 +584,7 @@
   const current=cluster();if(!current)return;
   const kind=get('cks-res-kind').value,data=parseData(get('cks-res-data').value);
   if(!editingResource&&(kind==='secret'||kind==='configmap')&&!Object.keys(data).length){message('Enter KEY=value data.');return;}
-  const payload={kind,name:get('cks-res-name').value.trim(),namespace:get('cks-res-ns').value.trim()||'default',replicas:Number(get('cks-res-replicas').value||1),image:get('cks-res-image').value.trim(),port:Number(get('cks-res-port').value||80),type:get('cks-res-type').value,selector:get('cks-res-selector').value.trim(),storage:get('cks-res-storage').value.trim(),schedule:get('cks-res-schedule').value.trim(),data};
+  const payload={kind,name:get('cks-res-name').value.trim(),namespace:get('cks-res-ns').value.trim()||'default',replicas:Number(get('cks-res-replicas').value||1),image:get('cks-res-image').value.trim(),port:Number(get('cks-res-port').value||80),type:get('cks-res-type').value,selector:get('cks-res-selector').value.trim(),storage:get('cks-res-storage').value.trim(),schedule:get('cks-res-schedule').value.trim(),image_pull_secret:(get('cks-res-pull-secret')?.value||'').trim(),data};
   const saved=editingResource;
   try{watch(await api('POST',`/api/v1/kubernetes/clusters/${current.id}/workloads`,payload));get('cks-resource-dialog').close();message((saved?'Saved ':'Created ')+kind+'.');await refresh();}
   catch(error){message(error.message);}
@@ -478,6 +604,231 @@
   activateCksResourceTab(tab.getAttribute('data-cks-tab'));
  });
  activateCksResourceTab(document.querySelector('.cks-resource-tabs [aria-selected="true"]')?.getAttribute('data-cks-tab')||'ns');
+
+ // CKS control-plane Linux terminal (xterm + relay, same path as VPS browser Terminal).
+ let cksTerm=null,cksFit=null,cksSock=null,cksReady=false,cksConnected=false,cksResizeObs=null,cksIntentionalClose=false;
+ const cksTermMsg=text=>{const el=get('cks-term-message');if(el)el.textContent=text||'';};
+ function setCksTermLive(on){
+  cksConnected=!!on;
+  if(get('cks-term-live-badge'))get('cks-term-live-badge').hidden=!cksConnected;
+  if(get('cks-term-exit'))get('cks-term-exit').hidden=!cksConnected;
+  if(get('cks-term-connect'))get('cks-term-connect').disabled=cksConnected;
+  if(get('cks-term-cmdmenu')){
+   get('cks-term-cmdmenu').classList.toggle('is-disabled',!cksConnected);
+   if(!cksConnected)get('cks-term-cmdmenu').open=false;
+  }
+  if(get('cks-term-pane-note')){
+   const cur=cluster();
+   get('cks-term-pane-note').textContent=cksConnected?('live · '+(cur?.name||cur?.id||'cluster')):'cks@cluster';
+  }
+  if(get('cks-term-sub')){
+   get('cks-term-sub').textContent=cksConnected
+    ?'Live shell on the control-plane worker. Files unlock on the right. Exit closes the session.'
+    :'Linux shell on the control-plane worker with KUBECONFIG for the active cluster. Connect to unlock Files.';
+  }
+  if(typeof window.setCKSFilesAccess==='function')window.setCKSFilesAccess(cksConnected);
+ }
+ function runCksTermCmd(cmd,opts){
+  const line=String(cmd||'').trim();
+  if(!line)return;
+  if(!cksReady||!cksSock||cksSock.readyState!==WebSocket.OPEN){
+   cksTermMsg('Connect the terminal first, then use Commands.');
+   return;
+  }
+  const insertOnly=!!(opts&&opts.insert);
+  try{cksSock.send(insertOnly?line:(line+'\r'));}catch(e){cksTermMsg(e.message||'Send failed');return;}
+  if(cksTerm)cksTerm.focus();
+ }
+ function buildCksTermCmdMenu(){
+  const panel=get('cks-term-cmdmenu-panel');
+  if(!panel||panel.dataset.built==='1')return;
+  const getNS=(type)=>'kubectl get '+type+' -A';
+  const getCluster=(type)=>'kubectl get '+type;
+  const groups=[
+   ['Help',[
+    ['kubectl help','kubectl help'],
+    ['kubectl version','kubectl version'],
+    ['kubectl api-resources','kubectl api-resources'],
+   ]],
+   ['Cluster',[
+    ['get all',getCluster('all')],
+    ['get nodes',getCluster('nodes')],
+    ['get namespaces',getCluster('ns')],
+    ['config current-context','kubectl config current-context'],
+    ['config view','kubectl config view'],
+   ]],
+   ['Workloads',[
+    ['pods',getNS('pods')],
+    ['deployments',getNS('deploy')],
+    ['statefulsets',getNS('sts')],
+    ['daemonsets',getNS('ds')],
+    ['replicasets',getNS('rs')],
+    ['jobs',getNS('jobs')],
+    ['cronjobs',getNS('cronjob')],
+   ]],
+   ['Networking',[
+    ['services',getNS('svc')],
+    ['ingresses',getNS('ing')],
+    ['networkpolicies',getNS('netpol')],
+   ]],
+   ['Config & identity',[
+    ['configmaps',getNS('cm')],
+    ['secrets',getNS('secret')],
+    ['serviceaccounts',getNS('sa')],
+   ]],
+   ['Storage',[
+    ['pvc',getNS('pvc')],
+    ['pv',getCluster('pv')],
+   ]],
+   ['Autoscaling',[
+    ['hpa',getNS('hpa')],
+   ]],
+   ['Manage (edit then Enter)',[
+    ['describe TYPE NAME','kubectl describe ',true],
+    ['logs POD','kubectl logs ',true],
+    ['apply -f FILE','kubectl apply -f ',true],
+    ['create -f FILE','kubectl create -f ',true],
+    ['create namespace NAME','kubectl create namespace ',true],
+    ['delete TYPE NAME','kubectl delete ',true],
+    ['delete -f FILE','kubectl delete -f ',true],
+    ['scale deploy/NAME','kubectl scale deploy/ --replicas=',true],
+    ['rollout restart deploy/NAME','kubectl rollout restart deploy/',true],
+   ]],
+   ['Shell',[
+    ['pwd','pwd'],
+    ['ls -la','ls -la'],
+    ['clear','clear'],
+   ]],
+  ];
+  const frag=document.createDocumentFragment();
+  groups.forEach(([title,items])=>{
+   const h=document.createElement('p');
+   h.className='cks-term-cmdmenu-group';
+   h.textContent=title;
+   frag.appendChild(h);
+   items.forEach(([label,cmd,insert])=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.setAttribute('role','menuitem');
+    btn.dataset.cksCmd=cmd;
+    if(insert)btn.dataset.cksInsert='1';
+    btn.title=cmd+(insert?' (typed — press Enter to run)':'');
+    const name=document.createElement('span');
+    name.className='cks-term-cmd-label';
+    name.textContent=label;
+    const hint=document.createElement('span');
+    hint.className='cks-term-cmd-hint';
+    hint.textContent=insert?'type…':cmd.replace(/^kubectl\s+/,'');
+    btn.append(name,hint);
+    frag.appendChild(btn);
+   });
+  });
+  panel.replaceChildren(frag);
+  panel.dataset.built='1';
+ }
+ function fitCksTerm(){
+  if(!cksTerm)return;
+  try{
+   const host=cksTerm.element?.parentElement;
+   const cell=cksTerm._core?._renderService?.dimensions?.css?.cell;
+   if(host&&cell?.width>0&&cell?.height>0){
+    const cs=window.getComputedStyle(cksTerm.element);
+    const padY=(parseFloat(cs.paddingTop)||0)+(parseFloat(cs.paddingBottom)||0);
+    const padX=(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0);
+    const sb=cksTerm.options.scrollback===0?0:(cksTerm._core?.viewport?.scrollBarWidth||0);
+    const cols=Math.max(2,Math.floor((host.clientWidth-padX-sb-2)/cell.width));
+    const rows=Math.max(2,Math.floor((host.clientHeight-padY-4)/cell.height));
+    if(cksTerm.cols!==cols||cksTerm.rows!==rows)cksTerm.resize(cols,rows);
+   }else if(cksFit){cksFit.fit();}
+   try{cksTerm.scrollToBottom();}catch(_){}
+   if(cksReady&&cksSock&&cksSock.readyState===WebSocket.OPEN){
+    cksSock.send(JSON.stringify({type:'resize',cols:cksTerm.cols,rows:cksTerm.rows}));
+   }
+  }catch(_){}
+ }
+ function ensureCksTerm(){
+  const host=get('cks-term-xterm');
+  if(!host)return null;
+  if(cksTerm){fitCksTerm();return cksTerm;}
+  if(typeof Terminal!=='function'){cksTermMsg('Terminal library failed to load.');return null;}
+  cksTerm=new Terminal({cursorBlink:true,fontFamily:'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',fontSize:13,theme:{background:'#0a1119',foreground:'#e8eef5'}});
+  const FitCtor=window.FitAddon?.FitAddon||window.FitAddon;
+  if(typeof FitCtor==='function'){cksFit=new FitCtor();cksTerm.loadAddon(cksFit);}
+  cksTerm.open(host);
+  cksTerm.onData(data=>{if(cksReady&&cksSock&&cksSock.readyState===WebSocket.OPEN)cksSock.send(data);});
+  if(cksResizeObs){try{cksResizeObs.disconnect();}catch(_){}}
+  cksResizeObs=new ResizeObserver(()=>requestAnimationFrame(fitCksTerm));
+  cksResizeObs.observe(host);
+  return cksTerm;
+ }
+ function disconnectCksTerm(reason){
+  cksReady=false;
+  const sock=cksSock;cksSock=null;cksIntentionalClose=true;
+  if(sock){try{sock.onclose=null;sock.onmessage=null;sock.onerror=null;sock.onopen=null;sock.close();}catch(_){}}
+  cksIntentionalClose=false;
+  if(reason&&cksTerm)cksTerm.writeln('\r\n\x1b[90m'+reason+'\x1b[0m');
+  setCksTermLive(false);
+ }
+ function connectCksTerm(){
+  const current=cluster();
+  if(!current){cksTermMsg('Select a running cluster first.');return;}
+  const st=String(current.state||'').toUpperCase();
+  if(st!=='RUNNING'&&st!=='DEGRADED'){
+   cksTermMsg('Cluster must be running before opening a terminal.');return;
+  }
+  cksTermMsg('Connecting…');
+  disconnectCksTerm();
+  const t=ensureCksTerm();
+  if(!t)return;
+  t.reset();fitCksTerm();t.focus();
+  const proto=location.protocol==='https:'?'wss:':'ws:';
+  const url=proto+'//'+location.host+'/api/v1/kubernetes/clusters/'+encodeURIComponent(current.id)+'/terminal';
+  let sock;
+  try{sock=new WebSocket(url);}catch(e){cksTermMsg(e.message||'WebSocket failed');return;}
+  cksSock=sock;cksReady=false;sock.binaryType='arraybuffer';
+  sock.onopen=()=>{fitCksTerm();sock.send(JSON.stringify({method:'cks',cols:t.cols||80,rows:t.rows||24}));};
+  sock.onmessage=ev=>{
+   if(typeof ev.data==='string'){
+    try{
+     const ctrl=JSON.parse(ev.data);
+     if(ctrl.type==='ready'){cksReady=true;setCksTermLive(true);cksTermMsg('');fitCksTerm();t.focus();return;}
+     if(ctrl.type==='error'){cksTermMsg(ctrl.message||'Connection failed');disconnectCksTerm(ctrl.message||'Connection failed');return;}
+    }catch(_){t.write(ev.data);}
+    return;
+   }
+   t.write(new Uint8Array(ev.data));
+  };
+  sock.onerror=()=>{if(!cksIntentionalClose)cksTermMsg('WebSocket error');};
+  sock.onclose=()=>{
+   cksSock=null;
+   if(cksIntentionalClose){setCksTermLive(false);return;}
+   if(cksConnected||cksReady){cksReady=false;setCksTermLive(false);cksTermMsg('Connection lost. Connect again to open a new shell.');if(cksTerm)cksTerm.writeln('\r\n\x1b[90mConnection lost\x1b[0m');}
+   else{setCksTermLive(false);if(!get('cks-term-message')?.textContent||get('cks-term-message').textContent==='Connecting…')cksTermMsg('Disconnected');}
+  };
+ }
+ get('cks-term-connect')?.addEventListener('click',connectCksTerm);
+ get('cks-term-exit')?.addEventListener('click',()=>{
+  if(cksReady&&cksSock&&cksSock.readyState===WebSocket.OPEN){try{cksSock.send('exit\r');}catch(_){}}
+  window.setTimeout(()=>{disconnectCksTerm('Session ended (Exit)');cksTermMsg('Terminal closed. Connect again to open a new shell.');},180);
+ });
+ buildCksTermCmdMenu();
+ get('cks-term-cmdmenu')?.addEventListener('click',(ev)=>{
+  const btn=ev.target.closest('[data-cks-cmd]');
+  if(!btn||!get('cks-term-cmdmenu')?.contains(btn))return;
+  ev.preventDefault();
+  const menu=get('cks-term-cmdmenu');
+  if(menu)menu.open=false;
+  runCksTermCmd(btn.getAttribute('data-cks-cmd'),{insert:btn.dataset.cksInsert==='1'});
+ });
+ document.addEventListener('click',(ev)=>{
+  const menu=get('cks-term-cmdmenu');
+  if(!menu||!menu.open)return;
+  if(menu.contains(ev.target))return;
+  menu.open=false;
+ });
+ if(get('cks-term-cmdmenu'))get('cks-term-cmdmenu').classList.add('is-disabled');
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cksConnected)requestAnimationFrame(fitCksTerm);});
+ window.addEventListener('hashchange',()=>{if(location.hash==='#cks-terminal')requestAnimationFrame(()=>{ensureCksTerm();fitCksTerm();});});
  }catch(e){message(e.message||String(e));}
  refresh();setInterval(()=>{if(!document.hidden)refresh();},5000);
 })();

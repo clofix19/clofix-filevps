@@ -40,9 +40,12 @@ const (
 	ActionExportBackup           = "export-backup"
 	ActionImportBackup           = "import-backup"
 	ActionSetPassword            = "set-password"
+	ActionVerifyRootPassword     = "verify-root-password"
 	ActionUpdatePasswordAuth     = "update-password-auth"
 	ActionUpdateSSHSecure        = "update-ssh-secure"
 	ActionRevokeSSHSession       = "revoke-ssh-session"
+	ActionConnectXAttach         = "connectx-attach"
+	ActionCKSShell               = "cks-shell"
 	ActionStateGuardInit          = "stateguard-init"
 	ActionStateGuardCapture       = "stateguard-capture"
 	ActionStateGuardActivate      = "stateguard-activate"
@@ -127,6 +130,22 @@ type InstanceSpec struct {
 	SSHLoginBlocked  *bool           `json:"ssh_login_blocked,omitempty"`
 	// SSHSecureAccess enables the host SSH gateway + dashboard OTP. Nil means enabled.
 	SSHSecureAccess  *bool           `json:"ssh_secure_access,omitempty"`
+	// ConnectXJITMinutes is legacy; prefer ConnectXIdleMinutes.
+	ConnectXJITMinutes *int `json:"connectx_jit_minutes,omitempty"`
+	// ConnectXIdleMinutes is idle logout window: 5, 15, 30, or 60 (default 15).
+	ConnectXIdleMinutes *int `json:"connectx_idle_minutes,omitempty"`
+	// ConnectXMaxSessions caps concurrent active ConnectX sessions (1/2/3/5, default 3).
+	ConnectXMaxSessions *int `json:"connectx_max_sessions,omitempty"`
+	// ConnectXBindSourceIP requires guest connect from the same IP that passed OTP. Nil means off.
+	ConnectXBindSourceIP *bool `json:"connectx_bind_source_ip,omitempty"`
+	// ConnectXDenyProfile: "strict" (default) or "off".
+	ConnectXDenyProfile string `json:"connectx_deny_profile,omitempty"`
+	// ConnectXDenyExtra is optional extra deny regex/literal patterns.
+	ConnectXDenyExtra []string `json:"connectx_deny_extra,omitempty"`
+	// ConnectXRootLogin allows guest login as root via ConnectX. Nil means allowed.
+	ConnectXRootLogin *bool `json:"connectx_root_login,omitempty"`
+	// ConnectXZT is the full Zero Trust policy bag (session/access/commands/network/auth/files/audit).
+	ConnectXZT *ConnectXZeroTrust `json:"connectx_zt,omitempty"`
 	DeleteProtection bool            `json:"delete_protection,omitempty"`
 	OWASPProtection  map[string]bool   `json:"owasp_protection,omitempty"`
 	// WAFErrorPages maps HTTP status codes (e.g. "403") to custom HTML shown when Nginx returns that status.
@@ -251,10 +270,16 @@ type Operation struct {
 	WAFCategory     string             `json:"waf_category,omitempty"`
 	WAFEnabled      bool               `json:"waf_enabled,omitempty"`
 	RootPassword    string             `json:"root_password,omitempty"`
+	Username        string             `json:"username,omitempty"` // guest login user (ConnectX / password verify)
 	Firewall        *FirewallSpec      `json:"firewall,omitempty"`
 	EFS             *EFSShare          `json:"efs,omitempty"`
 	ClusterNode     *ClusterNodeSpec   `json:"cluster_node,omitempty"`
 	SSHSessionID         string `json:"ssh_session_id,omitempty"`
+	ConnectXRelayURL     string `json:"connectx_relay_url,omitempty"`
+	ConnectXRelaySID     string `json:"connectx_relay_session_id,omitempty"`
+	ConnectXUsername     string `json:"connectx_username,omitempty"`
+	ConnectXRelaySSH     string `json:"connectx_relay_ssh,omitempty"`  // host:port SSH data plane
+	ConnectXHostKey      string `json:"connectx_host_key,omitempty"`   // relay SSH host key (wire base64)
 	StateGuardCommitID   string `json:"stateguard_commit_id,omitempty"`
 	StateGuardRestoreFrom string `json:"stateguard_restore_from,omitempty"` // inventory source commit for rollback/activate
 }

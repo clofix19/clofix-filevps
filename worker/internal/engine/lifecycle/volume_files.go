@@ -87,6 +87,11 @@ func (e *Engine) ManageInstanceFile(req proto.InstanceFileRequest) (proto.Volume
 	return manageRootFile(root, "instance", req.Action, req.Path, req.Dest, req.Content, req.Recursive)
 }
 
+// ManageHostFile browses/edits the CKS worker host filesystem (same confinement as volume explorer).
+func ManageHostFile(req proto.InstanceFileRequest) (proto.VolumeFileResult, error) {
+	return manageRootFile("/", "cks-host", req.Action, req.Path, req.Dest, req.Content, req.Recursive)
+}
+
 func manageRootFile(root, label, action, path, dest string, content []byte, recursive bool) (proto.VolumeFileResult, error) {
 	parts, err := volumePathParts(path, action == "list" || action == "archive")
 	if err != nil {

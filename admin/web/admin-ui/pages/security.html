@@ -167,7 +167,7 @@
             <div class="message" id="security-message" role="status" aria-live="polite"></div>
           </div>
           <div class="panel settings-section" id="security-port-forwards" data-settings-panel aria-labelledby="security-heading-ports" hidden>
-            <div class="section-head"><div><h2 id="security-heading-ports" tabindex="-1">Custom port forwards</h2><p>Additional guest ports exposed on host ports. Default SSH, HTTP, and HTTPS mappings are managed by CloFix.</p></div></div>
+            <div class="section-head"><div><h2 id="security-heading-ports" tabindex="-1">Custom port forwards</h2><p>Additional guest ports exposed on host ports. Default HTTP and HTTPS mappings are managed by CloFix. Shell access is ConnectX only.</p></div></div>
             <p class="security-note">Review each forwarded port and remove mappings that are not needed. A port forward exposes that guest service; the WAF only protects HTTP/HTTPS requests routed through Nginx.</p>
             <div class="table-wrap"><table id="security-ports"></table></div>
           </div>

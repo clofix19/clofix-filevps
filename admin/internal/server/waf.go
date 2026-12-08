@@ -3,26 +3,33 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	model "github.com/clofix/filevps/admin/internal/kubernetes"
 	dock "github.com/clofix/filevps/worker/pkg/docker"
+	wk8s "github.com/clofix/filevps/worker/pkg/kubernetes"
 	"github.com/clofix/filevps/worker/pkg/proto"
 )
 
-// wafBinding attaches the shared worker WAF engine to one VPS or Docker target.
+// wafBinding attaches the shared worker WAF engine to one target.
 // The engine itself is prepared once per worker; bindings only activate/deactivate.
 type wafBinding struct {
 	ID              string            `json:"id"`
 	Name            string            `json:"name"`
-	TargetKind      string            `json:"target_kind"` // vps | docker_app | docker_container
+	TargetKind      string            `json:"target_kind"` // vps | docker_app | docker_container | managed_app | cks
 	TargetID        string            `json:"target_id"`
 	WorkerID        string            `json:"worker_id,omitempty"`
+	Engine          string            `json:"engine,omitempty"` // global|nginx|apache|wildfly|tomcat
 	State           string            `json:"state"` // ACTIVE|ACTIVATING|DEACTIVATING|FAILED|INACTIVE
 	Error           string            `json:"error,omitempty"`
 	OWASPProtection map[string]bool   `json:"owasp_protection,omitempty"`
@@ -211,6 +218,24 @@ func (s *Server) syncWAFBindingStates() {
 	}
 }
 
+func wafValidTargetKind(kind string) bool {
+	switch kind {
+	case "vps", "docker_app", "docker_container", "managed_app", "cks":
+		return true
+	default:
+		return false
+	}
+}
+
+func wafHostEdgeMode(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "vps", "managed", "managed_app", "cks":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) wafTargetOwner(b wafBinding) string {
 	switch b.TargetKind {
 	case "vps":
@@ -231,6 +256,24 @@ func (s *Server) wafTargetOwner(b wafBinding) string {
 			s.docker.mu.Lock()
 			c, ok := s.docker.Containers[b.TargetID]
 			s.docker.mu.Unlock()
+			if ok {
+				return c.Owner
+			}
+		}
+	case "managed_app":
+		if s.applications != nil {
+			s.applications.Lock()
+			a, ok := s.applications.Managed[b.TargetID]
+			s.applications.Unlock()
+			if ok {
+				return a.Owner
+			}
+		}
+	case "cks":
+		if s.kubernetes != nil {
+			s.kubernetes.Lock()
+			c, ok := s.kubernetes.Clusters[b.TargetID]
+			s.kubernetes.Unlock()
 			if ok {
 				return c.Owner
 			}
@@ -281,21 +324,50 @@ func (s *Server) getWAF(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	workers, _ := s.Store.ListWorkers()
-	engines := make([]map[string]any, 0, len(workers))
+	catalog := dock.WAFEngines()
+	engines := make([]map[string]any, 0, len(workers)*len(catalog))
 	now := time.Now()
 	for _, wk := range workers {
 		if p.Kind != "admin" && !allowWorkers[wk.ID] {
 			continue
 		}
 		live := wk.Status == "active" && now.Sub(wk.LastHeartbeat) <= time.Minute
-		engines = append(engines, map[string]any{
-			"worker_id": wk.ID, "hostname": wk.Hostname, "status": wk.Status,
-			"live": live, "ready": wk.Capacity.WAFReady, "version": wk.Capacity.WAFVersion,
-			"error": wk.Capacity.WAFError, "docker_ready": wk.Capacity.DockerReady,
-		})
+		for _, meta := range catalog {
+			engID := meta.ID
+			image := meta.Image
+			ready, errMsg := false, ""
+			if cap, ok := wk.Capacity.WAFEngines[engID]; ok {
+				ready, image, errMsg = cap.Ready, cap.Image, cap.Error
+				if image == "" {
+					image = meta.Image
+				}
+			} else if imgCap, ok := wk.Capacity.WAFEngines[dock.WAFProxyFamily(engID)]; ok && dock.WAFProxyFamily(engID) != engID {
+				// Older heartbeats only reported nginx/apache; mirror onto profiles.
+				ready, image, errMsg = imgCap.Ready, imgCap.Image, imgCap.Error
+				if image == "" {
+					image = meta.Image
+				}
+			} else if engID == dock.WAFEngineNginx || engID == dock.WAFEngineGlobal {
+				// Legacy heartbeat without waf_engines map.
+				ready, image, errMsg = wk.Capacity.WAFReady, wk.Capacity.WAFVersion, wk.Capacity.WAFError
+				if image == "" {
+					image = meta.Image
+				}
+			}
+			engines = append(engines, map[string]any{
+				"worker_id": wk.ID, "hostname": wk.Hostname, "status": wk.Status,
+				"live": live, "engine": engID, "label": meta.Label, "proxy": meta.Proxy,
+				"ready": ready, "version": image, "summary": meta.Summary,
+				"error": errMsg, "docker_ready": wk.Capacity.DockerReady,
+			})
+		}
 	}
 	sort.Slice(engines, func(i, j int) bool {
-		return engines[i]["worker_id"].(string) < engines[j]["worker_id"].(string)
+		a, b := engines[i], engines[j]
+		if a["worker_id"].(string) != b["worker_id"].(string) {
+			return a["worker_id"].(string) < b["worker_id"].(string)
+		}
+		return a["engine"].(string) < b["engine"].(string)
 	})
 
 	bindings := []map[string]any{}
@@ -306,7 +378,7 @@ func (s *Server) getWAF(w http.ResponseWriter, r *http.Request) {
 		owner := s.wafBindingOwner(b)
 		bindings = append(bindings, map[string]any{
 			"id": b.ID, "name": b.Name, "target_kind": b.TargetKind, "target_id": b.TargetID,
-			"worker_id": b.WorkerID, "state": b.State, "error": b.Error,
+			"worker_id": b.WorkerID, "engine": dock.NormalizeWAFEngine(b.Engine), "state": b.State, "error": b.Error,
 			"owasp_protection": b.OWASPProtection, "waf_error_pages": b.WAFErrorPages,
 			"stats": b.Stats, "owner": owner, "created": b.Created, "updated": b.Updated,
 		})
@@ -319,12 +391,20 @@ func (s *Server) getWAF(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(cats, func(i, j int) bool { return cats[i]["key"] < cats[j]["key"] })
 
+	catalogOut := make([]map[string]any, 0, len(catalog))
+	for _, meta := range catalog {
+		catalogOut = append(catalogOut, map[string]any{
+			"id": meta.ID, "label": meta.Label, "image": meta.Image,
+			"proxy": meta.Proxy, "summary": meta.Summary,
+		})
+	}
 	writeJSON(w, 200, map[string]any{
-		"engine":   "OWASP CRS · ModSecurity (shared worker engine)",
-		"engines":  engines,
-		"bindings": bindings,
-		"targets":  targets,
-		"categories": cats,
+		"engine":         "OWASP CRS · ModSecurity (global / nginx / apache / wildfly / tomcat)",
+		"engine_catalog": catalogOut,
+		"engines":        engines,
+		"bindings":       bindings,
+		"targets":        targets,
+		"categories":     cats,
 	})
 }
 
@@ -368,6 +448,38 @@ func (s *Server) wafTargetCatalog(r *http.Request) []map[string]any {
 		}
 		s.docker.mu.Unlock()
 	}
+	if s.applications != nil {
+		s.applications.Lock()
+		for _, a := range s.applications.Managed {
+			if !canAccessApplication(r, a.Owner) {
+				continue
+			}
+			bound, _ := s.waf.findByTarget("managed_app", a.ID)
+			name := a.Name
+			if name == "" {
+				name = a.Template
+			}
+			out = append(out, map[string]any{
+				"kind": "managed_app", "id": a.ID, "name": name, "worker_id": a.WorkerID,
+				"state": a.State, "waf_state": "", "bound": bound.ID != "", "ports": []int{a.Spec.Port},
+			})
+		}
+		s.applications.Unlock()
+	}
+	if s.kubernetes != nil {
+		s.kubernetes.Lock()
+		for _, c := range s.kubernetes.Clusters {
+			if c.State == wk8s.StateDeleted || !canAccessApplication(r, c.Owner) {
+				continue
+			}
+			bound, _ := s.waf.findByTarget("cks", c.ID)
+			out = append(out, map[string]any{
+				"kind": "cks", "id": c.ID, "name": c.Name, "worker_id": c.ControlPlaneWorkerID,
+				"state": c.State, "waf_state": "", "bound": bound.ID != "",
+			})
+		}
+		s.kubernetes.Unlock()
+	}
 	sort.Slice(out, func(i, j int) bool {
 		ki, kj := out[i]["kind"].(string), out[j]["kind"].(string)
 		if ki != kj {
@@ -383,6 +495,7 @@ func (s *Server) createWAFBinding(w http.ResponseWriter, r *http.Request) {
 		Name       string `json:"name"`
 		TargetKind string `json:"target_kind"`
 		TargetID   string `json:"target_id"`
+		Engine     string `json:"engine"`
 		Activate   *bool  `json:"activate"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
@@ -391,8 +504,8 @@ func (s *Server) createWAFBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := strings.TrimSpace(in.TargetKind)
 	tid := strings.TrimSpace(in.TargetID)
-	if tid == "" || (kind != "vps" && kind != "docker_app" && kind != "docker_container") {
-		fail(w, 400, "target_kind must be vps, docker_app, or docker_container")
+	if tid == "" || !wafValidTargetKind(kind) {
+		fail(w, 400, "target_kind must be vps, docker_app, docker_container, managed_app, or cks")
 		return
 	}
 	if _, exists := s.waf.findByTarget(kind, tid); exists {
@@ -410,7 +523,8 @@ func (s *Server) createWAFBinding(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	b := wafBinding{
 		ID: "waf-" + randHex(16), Name: name, TargetKind: kind, TargetID: tid,
-		WorkerID: workerID, State: "INACTIVE", OWASPProtection: wafDefaultPolicy(),
+		WorkerID: workerID, Engine: dock.NormalizeWAFEngine(in.Engine),
+		State: "INACTIVE", OWASPProtection: wafDefaultPolicy(),
 		Owner: owner, Created: now, Updated: now,
 	}
 	if err := s.waf.put(b); err != nil {
@@ -468,17 +582,58 @@ func (s *Server) resolveWAFTarget(r *http.Request, kind, tid string) (workerID, 
 			return "", "", "", fmt.Errorf("container not found")
 		}
 		return c.WorkerID, c.Owner, c.Name, nil
+	case "managed_app":
+		if s.applications == nil {
+			return "", "", "", fmt.Errorf("Quick Apps not available")
+		}
+		s.applications.Lock()
+		defer s.applications.Unlock()
+		a, ok := s.applications.Managed[tid]
+		if !ok || !canAccessApplication(r, a.Owner) {
+			return "", "", "", fmt.Errorf("Quick App not found")
+		}
+		name := a.Name
+		if name == "" {
+			name = a.Template
+		}
+		return a.WorkerID, a.Owner, name, nil
+	case "cks":
+		if s.kubernetes == nil {
+			return "", "", "", fmt.Errorf("CKS not available")
+		}
+		s.kubernetes.Lock()
+		defer s.kubernetes.Unlock()
+		c, ok := s.kubernetes.Clusters[tid]
+		if !ok || c.State == wk8s.StateDeleted || !canAccessApplication(r, c.Owner) {
+			return "", "", "", fmt.Errorf("CKS cluster not found")
+		}
+		name := c.Name
+		if name == "" {
+			name = c.ID
+		}
+		return c.ControlPlaneWorkerID, c.Owner, name, nil
 	}
 	return "", "", "", fmt.Errorf("unknown target kind")
 }
 
-func (s *Server) workerWAFReady(workerID string) error {
+func (s *Server) workerWAFReady(workerID, engine string) error {
 	wk, err := s.Store.GetWorker(workerID)
 	if err != nil {
 		return fmt.Errorf("worker not found")
 	}
 	if wk.Status != "active" || time.Since(wk.LastHeartbeat) > time.Minute {
 		return fmt.Errorf("worker is offline")
+	}
+	engine = dock.NormalizeWAFEngine(engine)
+	if cap, ok := wk.Capacity.WAFEngines[engine]; ok {
+		if !cap.Ready {
+			msg := "WAF " + engine + " engine is not ready on this worker"
+			if cap.Error != "" {
+				msg += ": " + cap.Error
+			}
+			return fmt.Errorf("%s", msg)
+		}
+		return nil
 	}
 	if !wk.Capacity.WAFReady {
 		msg := "WAF engine is not ready on this worker"
@@ -487,21 +642,36 @@ func (s *Server) workerWAFReady(workerID string) error {
 		}
 		return fmt.Errorf("%s", msg)
 	}
+	// Legacy heartbeats: only nginx-family images are implied ready.
+	if dock.WAFProxyFamily(engine) == dock.WAFEngineApache {
+		return fmt.Errorf("WAF apache engine is not ready on this worker (waiting for image pull)")
+	}
 	return nil
 }
 
 func (s *Server) activateWAFBindingLocked(b *wafBinding) error {
+	b.Engine = dock.NormalizeWAFEngine(b.Engine)
 	switch b.TargetKind {
 	case "vps":
-		if err := s.workerWAFReady(b.WorkerID); err != nil {
+		if err := s.workerWAFReady(b.WorkerID, b.Engine); err != nil {
 			return err
 		}
 		return s.activateVPSWAF(b)
 	case "docker_app", "docker_container":
-		if err := s.workerWAFReady(b.WorkerID); err != nil {
+		if err := s.workerWAFReady(b.WorkerID, b.Engine); err != nil {
 			return err
 		}
 		return s.activateDockerWAF(b)
+	case "managed_app":
+		if err := s.workerWAFReady(b.WorkerID, b.Engine); err != nil {
+			return err
+		}
+		return s.activateManagedWAF(b)
+	case "cks":
+		if err := s.workerWAFReady(b.WorkerID, b.Engine); err != nil {
+			return err
+		}
+		return s.activateCKSWAF(b)
 	}
 	return fmt.Errorf("unknown target kind")
 }
@@ -549,6 +719,7 @@ func (s *Server) activateVPSWAF(b *wafBinding) error {
 	op := dock.Operation{
 		Action: "waf-enable", WAFMode: "vps", WAFTargetID: b.TargetID,
 		WAFBackend: backend, WAFPorts: ports, WAFPolicy: policy, WAFErrorPages: pages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
 	}
 	owner := b.Owner
 	if owner == "" {
@@ -557,6 +728,153 @@ func (s *Server) activateVPSWAF(b *wafBinding) error {
 	if _, err := s.queueDockerJob(inst.WorkerID, owner, "waf-enable", op); err != nil {
 		return err
 	}
+	b.State, b.Error, b.OWASPProtection, b.Updated = "ACTIVATING", "", policy, time.Now().UTC()
+	return nil
+}
+
+func (s *Server) activateManagedWAF(b *wafBinding) error {
+	if s.applications == nil {
+		return fmt.Errorf("Quick Apps not available")
+	}
+	s.applications.Lock()
+	a, ok := s.applications.Managed[b.TargetID]
+	s.applications.Unlock()
+	if !ok {
+		return fmt.Errorf("Quick App not found")
+	}
+	if !a.Ready && !strings.EqualFold(a.State, "RUNNING") && !strings.EqualFold(a.State, "READY") {
+		return fmt.Errorf("Quick App must be running")
+	}
+	if strings.TrimSpace(a.Spec.Address) == "" || a.Spec.Port < 1 {
+		return fmt.Errorf("Quick App has no address or published port yet")
+	}
+	if b.State == "ACTIVE" || b.State == "ACTIVATING" {
+		return nil
+	}
+	policy := b.OWASPProtection
+	if len(policy) == 0 {
+		policy = wafDefaultPolicy()
+	}
+	pages := b.WAFErrorPages
+	backend := "http://" + net.JoinHostPort(a.Spec.Address, "8080")
+	ports := []dock.PortPublish{{HostPort: a.Spec.Port, ContainerPort: 80, Protocol: "tcp"}}
+	op := dock.Operation{
+		Action: "waf-enable", WAFMode: "managed", WAFTargetID: b.TargetID,
+		WAFBackend: backend, WAFPorts: ports, WAFPolicy: policy, WAFErrorPages: pages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = a.Owner
+	}
+	if _, err := s.queueDockerJob(a.WorkerID, owner, "waf-enable", op); err != nil {
+		return err
+	}
+	b.WorkerID = a.WorkerID
+	b.State, b.Error, b.OWASPProtection, b.Updated = "ACTIVATING", "", policy, time.Now().UTC()
+	return nil
+}
+
+func (s *Server) cksWAFListenPort(clusterID string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(clusterID))
+	return proto.HostCustomBase + int(h.Sum32()%uint32(proto.HostCustomCount))
+}
+
+func (s *Server) resolveCKSWAFBackend(c model.Cluster) (backend string, err error) {
+	for _, integ := range c.Integrations {
+		kind := strings.ToLower(integ.Kind)
+		if !strings.Contains(kind, "lb") && !strings.Contains(kind, "load") {
+			continue
+		}
+		u := strings.TrimSpace(integ.URL)
+		if u == "" {
+			continue
+		}
+		if !strings.Contains(u, "://") {
+			u = "http://" + u
+		}
+		parsed, e := url.Parse(u)
+		if e != nil || parsed.Host == "" {
+			continue
+		}
+		if parsed.Scheme == "" {
+			parsed.Scheme = "http"
+		}
+		return parsed.Scheme + "://" + parsed.Host, nil
+	}
+	for _, svc := range c.Inventory.Services {
+		if svc.NodePort > 0 {
+			return "http://127.0.0.1:" + strconv.Itoa(svc.NodePort), nil
+		}
+		if u := strings.TrimSpace(svc.URL); u != "" {
+			if !strings.Contains(u, "://") {
+				u = "http://" + u
+			}
+			if parsed, e := url.Parse(u); e == nil && parsed.Host != "" {
+				if parsed.Scheme == "" {
+					parsed.Scheme = "http"
+				}
+				return parsed.Scheme + "://" + parsed.Host, nil
+			}
+		}
+	}
+	for _, ing := range c.Inventory.Ingresses {
+		if u := strings.TrimSpace(ing.URL); u != "" {
+			if !strings.Contains(u, "://") {
+				u = "http://" + u
+			}
+			if parsed, e := url.Parse(u); e == nil && parsed.Host != "" {
+				if parsed.Scheme == "" {
+					parsed.Scheme = "http"
+				}
+				return parsed.Scheme + "://" + parsed.Host, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("CKS WAF needs a LoadBalancer integration URL, Ingress URL, or NodePort service")
+}
+
+func (s *Server) activateCKSWAF(b *wafBinding) error {
+	if s.kubernetes == nil {
+		return fmt.Errorf("CKS not available")
+	}
+	s.kubernetes.Lock()
+	c, ok := s.kubernetes.Clusters[b.TargetID]
+	s.kubernetes.Unlock()
+	if !ok || c.State == wk8s.StateDeleted {
+		return fmt.Errorf("CKS cluster not found")
+	}
+	if strings.TrimSpace(c.ControlPlaneWorkerID) == "" {
+		return fmt.Errorf("CKS cluster has no control-plane worker")
+	}
+	if b.State == "ACTIVE" || b.State == "ACTIVATING" {
+		return nil
+	}
+	backend, err := s.resolveCKSWAFBackend(c)
+	if err != nil {
+		return err
+	}
+	policy := b.OWASPProtection
+	if len(policy) == 0 {
+		policy = wafDefaultPolicy()
+	}
+	pages := b.WAFErrorPages
+	listen := s.cksWAFListenPort(c.ID)
+	ports := []dock.PortPublish{{HostPort: listen, ContainerPort: 80, Protocol: "tcp"}}
+	op := dock.Operation{
+		Action: "waf-enable", WAFMode: "cks", WAFTargetID: b.TargetID,
+		WAFBackend: backend, WAFPorts: ports, WAFPolicy: policy, WAFErrorPages: pages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = c.Owner
+	}
+	if _, err := s.queueDockerJob(c.ControlPlaneWorkerID, owner, "waf-enable", op); err != nil {
+		return err
+	}
+	b.WorkerID = c.ControlPlaneWorkerID
 	b.State, b.Error, b.OWASPProtection, b.Updated = "ACTIVATING", "", policy, time.Now().UTC()
 	return nil
 }
@@ -649,7 +967,7 @@ func (s *Server) activateDockerWAF(b *wafBinding) error {
 		workerID, owner = c.WorkerID, c.Owner
 		d.mu.Unlock()
 	}
-	if _, err := s.dockerQueueWAF(workerID, owner, "waf-enable", cid, &spec, ports, backendPort, policy, pages); err != nil {
+	if _, err := s.dockerQueueWAF(workerID, owner, "waf-enable", cid, &spec, ports, backendPort, policy, pages, b.Engine); err != nil {
 		return err
 	}
 	b.State, b.Error, b.OWASPProtection, b.Updated = "ACTIVATING", "", policy, time.Now().UTC()
@@ -662,6 +980,10 @@ func (s *Server) deactivateWAFBindingLocked(b *wafBinding) error {
 		return s.deactivateVPSWAF(b)
 	case "docker_app", "docker_container":
 		return s.deactivateDockerWAF(b)
+	case "managed_app":
+		return s.deactivateManagedWAF(b)
+	case "cks":
+		return s.deactivateCKSWAF(b)
 	}
 	return fmt.Errorf("unknown target kind")
 }
@@ -691,6 +1013,54 @@ func (s *Server) deactivateVPSWAF(b *wafBinding) error {
 		ID: b.TargetID + "/" + proto.ActionUpdatePorts + "/" + randHex(4),
 		Action: proto.ActionUpdatePorts, InstanceID: b.TargetID, Spec: &spec,
 	})
+	b.State, b.Error, b.Updated = "DEACTIVATING", "", time.Now().UTC()
+	return nil
+}
+
+func (s *Server) deactivateManagedWAF(b *wafBinding) error {
+	if b.State == "INACTIVE" || b.State == "" {
+		return nil
+	}
+	workerID, owner := b.WorkerID, b.Owner
+	if s.applications != nil {
+		s.applications.Lock()
+		if a, ok := s.applications.Managed[b.TargetID]; ok {
+			workerID, owner = a.WorkerID, a.Owner
+		}
+		s.applications.Unlock()
+	}
+	if workerID == "" {
+		b.State, b.Error, b.Updated = "INACTIVE", "", time.Now().UTC()
+		return nil
+	}
+	op := dock.Operation{Action: "waf-disable", WAFMode: "managed", WAFTargetID: b.TargetID}
+	if _, err := s.queueDockerJob(workerID, owner, "waf-disable", op); err != nil {
+		return err
+	}
+	b.State, b.Error, b.Updated = "DEACTIVATING", "", time.Now().UTC()
+	return nil
+}
+
+func (s *Server) deactivateCKSWAF(b *wafBinding) error {
+	if b.State == "INACTIVE" || b.State == "" {
+		return nil
+	}
+	workerID, owner := b.WorkerID, b.Owner
+	if s.kubernetes != nil {
+		s.kubernetes.Lock()
+		if c, ok := s.kubernetes.Clusters[b.TargetID]; ok {
+			workerID, owner = c.ControlPlaneWorkerID, c.Owner
+		}
+		s.kubernetes.Unlock()
+	}
+	if workerID == "" {
+		b.State, b.Error, b.Updated = "INACTIVE", "", time.Now().UTC()
+		return nil
+	}
+	op := dock.Operation{Action: "waf-disable", WAFMode: "cks", WAFTargetID: b.TargetID}
+	if _, err := s.queueDockerJob(workerID, owner, "waf-disable", op); err != nil {
+		return err
+	}
 	b.State, b.Error, b.Updated = "DEACTIVATING", "", time.Now().UTC()
 	return nil
 }
@@ -778,7 +1148,7 @@ func (s *Server) deactivateDockerWAF(b *wafBinding) error {
 		workerID, owner, policy, pages = c.WorkerID, c.Owner, c.OWASPProtection, c.WAFErrorPages
 		d.mu.Unlock()
 	}
-	if _, err := s.dockerQueueWAF(workerID, owner, "waf-disable", cid, &spec, ports, backendPort, policy, pages); err != nil {
+	if _, err := s.dockerQueueWAF(workerID, owner, "waf-disable", cid, &spec, ports, backendPort, policy, pages, b.Engine); err != nil {
 		return err
 	}
 	b.State, b.Error, b.Updated = "DEACTIVATING", "", time.Now().UTC()
@@ -793,6 +1163,7 @@ func (s *Server) updateWAFBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Name            string            `json:"name"`
+		Engine          string            `json:"engine"`
 		OWASPProtection map[string]bool   `json:"owasp_protection"`
 		WAFErrorPages   map[string]string `json:"waf_error_pages"`
 	}
@@ -802,6 +1173,14 @@ func (s *Server) updateWAFBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(in.Name) != "" {
 		b.Name = strings.TrimSpace(in.Name)
+	}
+	engineChanged := false
+	if strings.TrimSpace(in.Engine) != "" {
+		next := dock.NormalizeWAFEngine(in.Engine)
+		if next != dock.NormalizeWAFEngine(b.Engine) {
+			engineChanged = true
+		}
+		b.Engine = next
 	}
 	if in.OWASPProtection != nil {
 		for k := range in.OWASPProtection {
@@ -817,7 +1196,20 @@ func (s *Server) updateWAFBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	b.Updated = time.Now().UTC()
 	if b.State == "ACTIVE" {
-		if err := s.reapplyWAFBinding(b); err != nil {
+		if engineChanged {
+			// Engine swap needs a full recreate (different CRS image).
+			if err := s.deactivateWAFBindingLocked(&b); err != nil {
+				fail(w, 409, err.Error())
+				return
+			}
+			_ = s.waf.put(b)
+			if err := s.activateWAFBindingLocked(&b); err != nil {
+				b.State, b.Error, b.Updated = "FAILED", err.Error(), time.Now().UTC()
+				_ = s.waf.put(b)
+				fail(w, 409, err.Error())
+				return
+			}
+		} else if err := s.reapplyWAFBinding(b); err != nil {
 			fail(w, 409, err.Error())
 			return
 		}
@@ -832,8 +1224,66 @@ func (s *Server) reapplyWAFBinding(b wafBinding) error {
 		return s.queueVPSWAFUpdate(b)
 	case "docker_app", "docker_container":
 		return s.queueDockerWAFUpdate(b)
+	case "managed_app":
+		return s.queueManagedWAFUpdate(b)
+	case "cks":
+		return s.queueCKSWAFUpdate(b)
 	}
 	return nil
+}
+
+func (s *Server) queueManagedWAFUpdate(b wafBinding) error {
+	if s.applications == nil {
+		return fmt.Errorf("Quick Apps not available")
+	}
+	s.applications.Lock()
+	a, ok := s.applications.Managed[b.TargetID]
+	s.applications.Unlock()
+	if !ok {
+		return fmt.Errorf("Quick App not found")
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = a.Owner
+	}
+	op := dock.Operation{
+		Action: "waf-update", WAFMode: "managed", WAFTargetID: b.TargetID,
+		WAFBackend: "http://" + net.JoinHostPort(a.Spec.Address, "8080"),
+		WAFPorts:   []dock.PortPublish{{HostPort: a.Spec.Port, ContainerPort: 80, Protocol: "tcp"}},
+		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	_, err := s.queueDockerJob(a.WorkerID, owner, "waf-update", op)
+	return err
+}
+
+func (s *Server) queueCKSWAFUpdate(b wafBinding) error {
+	if s.kubernetes == nil {
+		return fmt.Errorf("CKS not available")
+	}
+	s.kubernetes.Lock()
+	c, ok := s.kubernetes.Clusters[b.TargetID]
+	s.kubernetes.Unlock()
+	if !ok {
+		return fmt.Errorf("CKS cluster not found")
+	}
+	backend, err := s.resolveCKSWAFBackend(c)
+	if err != nil {
+		return err
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = c.Owner
+	}
+	op := dock.Operation{
+		Action: "waf-update", WAFMode: "cks", WAFTargetID: b.TargetID,
+		WAFBackend: backend,
+		WAFPorts:   []dock.PortPublish{{HostPort: s.cksWAFListenPort(c.ID), ContainerPort: 80, Protocol: "tcp"}},
+		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	_, err = s.queueDockerJob(c.ControlPlaneWorkerID, owner, "waf-update", op)
+	return err
 }
 
 func (s *Server) queueVPSWAFUpdate(b wafBinding) error {
@@ -851,6 +1301,7 @@ func (s *Server) queueVPSWAFUpdate(b wafBinding) error {
 		WAFBackend: "http://" + inst.Spec.IPAddress + ":80",
 		WAFPorts:   []dock.PortPublish{{HostPort: httpPort, ContainerPort: 80, Protocol: "tcp"}},
 		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
 	}
 	_, err = s.queueDockerJob(inst.WorkerID, owner, "waf-update", op)
 	return err
@@ -885,6 +1336,7 @@ func (s *Server) queueVPSWAFEnable(b wafBinding) error {
 		WAFBackend: "http://" + inst.Spec.IPAddress + ":80",
 		WAFPorts:   []dock.PortPublish{{HostPort: httpPort, ContainerPort: 80, Protocol: "tcp"}},
 		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
 	}
 	_, err = s.queueDockerJob(inst.WorkerID, owner, "waf-enable", op)
 	return err
@@ -896,7 +1348,10 @@ var (
 )
 
 func (s *Server) maybeHealMissingVPSWAF(b wafBinding, stats *dock.WAFStats) {
-	if b.State != "ACTIVE" || b.TargetKind != "vps" || stats == nil {
+	if b.State != "ACTIVE" || stats == nil {
+		return
+	}
+	if b.TargetKind != "vps" && b.TargetKind != "managed_app" && b.TargetKind != "cks" {
 		return
 	}
 	err := strings.ToLower(stats.Error)
@@ -911,15 +1366,83 @@ func (s *Server) maybeHealMissingVPSWAF(b wafBinding, stats *dock.WAFStats) {
 	}
 	wafMissingHealAt[b.ID] = time.Now()
 	wafMissingHealMu.Unlock()
-	_ = s.queueVPSWAFEnable(b)
+	switch b.TargetKind {
+	case "managed_app":
+		_ = s.queueManagedWAFEnable(b)
+	case "cks":
+		_ = s.queueCKSWAFEnable(b)
+	default:
+		_ = s.queueVPSWAFEnable(b)
+	}
 }
 
-// applyVPSWAFJobResult updates a FileVPS edge WAF binding after a worker docker job finishes.
+func (s *Server) queueManagedWAFEnable(b wafBinding) error {
+	if s.applications == nil {
+		return fmt.Errorf("Quick Apps not available")
+	}
+	s.applications.Lock()
+	a, ok := s.applications.Managed[b.TargetID]
+	s.applications.Unlock()
+	if !ok {
+		return fmt.Errorf("Quick App not found")
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = a.Owner
+	}
+	op := dock.Operation{
+		Action: "waf-enable", WAFMode: "managed", WAFTargetID: b.TargetID,
+		WAFBackend: "http://" + net.JoinHostPort(a.Spec.Address, "8080"),
+		WAFPorts:   []dock.PortPublish{{HostPort: a.Spec.Port, ContainerPort: 80, Protocol: "tcp"}},
+		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	_, err := s.queueDockerJob(a.WorkerID, owner, "waf-enable", op)
+	return err
+}
+
+func (s *Server) queueCKSWAFEnable(b wafBinding) error {
+	if s.kubernetes == nil {
+		return fmt.Errorf("CKS not available")
+	}
+	s.kubernetes.Lock()
+	c, ok := s.kubernetes.Clusters[b.TargetID]
+	s.kubernetes.Unlock()
+	if !ok {
+		return fmt.Errorf("CKS cluster not found")
+	}
+	backend, err := s.resolveCKSWAFBackend(c)
+	if err != nil {
+		return err
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = c.Owner
+	}
+	op := dock.Operation{
+		Action: "waf-enable", WAFMode: "cks", WAFTargetID: b.TargetID,
+		WAFBackend: backend,
+		WAFPorts:   []dock.PortPublish{{HostPort: s.cksWAFListenPort(c.ID), ContainerPort: 80, Protocol: "tcp"}},
+		WAFPolicy: b.OWASPProtection, WAFErrorPages: b.WAFErrorPages,
+		WAFEngine: dock.NormalizeWAFEngine(b.Engine),
+	}
+	_, err = s.queueDockerJob(c.ControlPlaneWorkerID, owner, "waf-enable", op)
+	return err
+}
+
+// applyVPSWAFJobResult updates a host-edge WAF binding (VPS / Quick App / CKS) after a worker job finishes.
 func (s *Server) applyVPSWAFJobResult(action, targetID, errMsg string, ok bool) {
 	if s.waf == nil || targetID == "" {
 		return
 	}
-	b, found := s.waf.findByTarget("vps", targetID)
+	var b wafBinding
+	var found bool
+	for _, kind := range []string{"vps", "managed_app", "cks"} {
+		if bb, ok := s.waf.findByTarget(kind, targetID); ok {
+			b, found = bb, true
+			break
+		}
+	}
 	if !found {
 		return
 	}
@@ -932,7 +1455,7 @@ func (s *Server) applyVPSWAFJobResult(action, targetID, errMsg string, ok bool) 
 		}
 		if !ok {
 			b.State, b.Error, b.Updated = "FAILED", errMsg, now
-			if action == "waf-enable" {
+			if action == "waf-enable" && b.TargetKind == "vps" {
 				s.restoreVPSHTTPPublish(targetID)
 			}
 		} else {
@@ -1024,7 +1547,7 @@ func (s *Server) queueDockerWAFUpdate(b wafBinding) error {
 		spec, workerID, owner = c.Spec, c.WorkerID, c.Owner
 	}
 	d.mu.Unlock()
-	_, err := s.dockerQueueWAF(workerID, owner, "waf-update", cid, &spec, ports, backendPort, policy, pages)
+	_, err := s.dockerQueueWAF(workerID, owner, "waf-update", cid, &spec, ports, backendPort, policy, pages, b.Engine)
 	return err
 }
 
@@ -1196,6 +1719,28 @@ func (s *Server) wafStatsJobParams(b wafBinding) (workerID, owner, targetID, mod
 			return "", "", "", "", fmt.Errorf("VPS not found")
 		}
 		return inst.WorkerID, inst.AccountID, b.TargetID, "vps", nil
+	case "managed_app":
+		if s.applications == nil {
+			return "", "", "", "", fmt.Errorf("Quick Apps not available")
+		}
+		s.applications.Lock()
+		a, ok := s.applications.Managed[b.TargetID]
+		s.applications.Unlock()
+		if !ok {
+			return "", "", "", "", fmt.Errorf("Quick App not found")
+		}
+		return a.WorkerID, a.Owner, b.TargetID, "managed", nil
+	case "cks":
+		if s.kubernetes == nil {
+			return "", "", "", "", fmt.Errorf("CKS not available")
+		}
+		s.kubernetes.Lock()
+		c, ok := s.kubernetes.Clusters[b.TargetID]
+		s.kubernetes.Unlock()
+		if !ok {
+			return "", "", "", "", fmt.Errorf("CKS cluster not found")
+		}
+		return c.ControlPlaneWorkerID, c.Owner, b.TargetID, "cks", nil
 	case "docker_app", "docker_container":
 		if s.docker == nil {
 			return "", "", "", "", fmt.Errorf("docker product not available")
@@ -1234,7 +1779,17 @@ func (s *Server) applyWAFStatsJobResult(targetID, mode string, data json.RawMess
 		return
 	}
 	kind := "vps"
-	if mode != "vps" {
+	if wafHostEdgeMode(mode) {
+		switch strings.ToLower(mode) {
+		case "managed", "managed_app":
+			kind = "managed_app"
+		case "cks":
+			kind = "cks"
+		default:
+			kind = "vps"
+		}
+	}
+	if !wafHostEdgeMode(mode) {
 		// Docker edge: binding may be on app or container id; match either.
 		for _, b := range s.waf.list() {
 			if b.TargetKind == "vps" {

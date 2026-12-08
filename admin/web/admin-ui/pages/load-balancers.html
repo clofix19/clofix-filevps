@@ -47,7 +47,7 @@
 <div class="form-grid">
  <div class="form-field"><label for="lb-mode">Load balancer type</label><select id="lb-mode"><option value="nlb">NLB · TCP · unique IP</option><option value="http">ALB · HTTP/HTTPS · domain routing</option></select></div>
  <div class="form-field" data-lb-type="nlb"><label for="lb-listen-port">NLB TCP listener port</label><input id="lb-listen-port" type="number" min="1" max="65535" value="80" required></div>
- <div class="form-field" data-lb-type="nlb"><label for="lb-backend-port">NLB backend guest port</label><select id="lb-backend-port"><option value="80">80 · HTTP</option><option value="443">443 · TLS passthrough</option><option value="22">22 · SSH</option></select></div>
+ <div class="form-field" data-lb-type="nlb"><label for="lb-backend-port">NLB backend guest port</label><select id="lb-backend-port"><option value="80">80 · HTTP</option><option value="443">443 · TLS passthrough</option></select></div>
  <div class="form-field"><label for="lb-name">Name</label><input id="lb-name" maxlength="80" required></div>
  <div class="form-field form-span" data-lb-type="http" hidden><label for="lb-domains">ALB custom domains · optional</label><textarea id="lb-domains" rows="2" placeholder="app.example.com"></textarea><small class="muted">One hostname per line. Point DNS to this controller; HTTPS requires a TLS ingress/certificate. Without domains, use the generated /lb/ URL.</small></div>
  <div class="form-field" data-lb-type="http" hidden><label for="lb-slug">Application URL name (optional)</label><input id="lb-slug" pattern="[a-z0-9][a-z0-9-]{0,62}" maxlength="63" placeholder="my-app"><small class="muted">Application URL: /lb/my-app/ · leave blank to use the LB ID. Names starting with lb- are reserved.</small></div>

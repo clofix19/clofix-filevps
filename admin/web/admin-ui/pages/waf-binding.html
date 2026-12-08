@@ -106,6 +106,20 @@
             <div class="chart-legend"><span><i class="legend-dot amber"></i>Block %</span><span><i class="legend-dot rose"></i>Attack %</span></div>
           </article>
         </div>
+        <div class="form-grid" style="margin-top:12px">
+          <div class="form-field"><label for="wafb-engine">CRS engine</label>
+            <select id="wafb-engine">
+              <option value="global">Global · shared CRS edge</option>
+              <option value="nginx">nginx · owasp/modsecurity-crs:nginx</option>
+              <option value="apache">apache · owasp/modsecurity-crs:apache</option>
+              <option value="wildfly">WildFly · CRS edge</option>
+              <option value="tomcat">Tomcat · CRS edge</option>
+            </select>
+          </div>
+          <div class="form-field" style="display:flex;align-items:flex-end">
+            <button class="secondary" type="button" id="wafb-engine-save">Save engine</button>
+          </div>
+        </div>
         <div class="inline-fields" style="margin-top:12px">
           <button class="primary" type="button" id="wafb-activate">Activate</button>
           <button class="danger" type="button" id="wafb-deactivate">Deactivate</button>

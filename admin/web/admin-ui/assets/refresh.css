@@ -3041,3 +3041,88 @@ body[data-page="billing"] .smart-invoice-badge{text-transform:uppercase;letter-s
   .sg-tools > .sg-commit-input{max-width:none;flex:1 1 100%}
   .sg-tools > .table-settings .column-picker{margin-left:0}
 }
+
+/* ConnectX tab system */
+.cx-tabs,.cx-subtabs{
+  display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px;padding:4px;
+  border:1px solid var(--line);border-radius:12px;
+  background:color-mix(in srgb,var(--text) 3%,transparent);
+}
+.cx-tab,.cx-subtab{
+  appearance:none;border:0;cursor:pointer;border-radius:9px;
+  padding:8px 12px;font-size:12px;font-weight:650;color:var(--muted);
+  background:transparent;line-height:1.2;
+}
+.cx-tab[aria-selected="true"],.cx-subtab[aria-selected="true"]{
+  color:var(--text);background:color-mix(in srgb,var(--panel,#fff) 92%,transparent);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent);
+}
+.cx-tab:hover,.cx-subtab:hover{color:var(--text)}
+.cx-tab-panel[hidden],.cx-zt-panel[hidden]{display:none!important}
+.cx-subtabs{margin-top:4px;margin-bottom:14px}
+.cx-policy-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));
+  gap:12px 14px;align-items:start;
+}
+.cx-policy-grid label{
+  display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:650;color:var(--text);
+}
+.cx-policy-grid .cx-pol-span{grid-column:1 / -1}
+.cx-policy-grid select,.cx-policy-grid input,.cx-policy-grid textarea{
+  font-weight:500;width:100%;
+}
+.cx-pol-tag{
+  display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;
+  font-size:9px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;
+  border:1px solid var(--line);color:var(--muted);vertical-align:middle;
+}
+.cx-pol-tag.live{color:#1f8f5f;border-color:color-mix(in srgb,#3ecf8e 45%,var(--line));background:color-mix(in srgb,#3ecf8e 10%,transparent)}
+.cx-pol-tag.best{color:#9a6b00;border-color:color-mix(in srgb,#f0b429 45%,var(--line));background:color-mix(in srgb,#f0b429 10%,transparent)}
+.cx-pol-tag.planned{color:#5b7aa5;border-color:color-mix(in srgb,#5b9cff 40%,var(--line));background:color-mix(in srgb,#5b9cff 8%,transparent)}
+
+/* ConnectX deny-list smart view */
+.cx-deny-smart{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.cx-deny-empty{
+  border:1px dashed var(--line);border-radius:10px;padding:14px 16px;
+  color:var(--muted);font-size:13px;line-height:1.4;
+}
+.cx-deny-group{
+  border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  background:color-mix(in srgb,var(--panel,transparent) 88%,transparent);
+}
+.cx-deny-group-head{
+  display:flex;align-items:center;gap:8px;margin-bottom:8px;
+}
+.cx-deny-group-head strong{font-size:12px;font-weight:700;letter-spacing:.2px}
+.cx-deny-group-head span{
+  font-size:10px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+  color:var(--muted);margin-left:auto;
+}
+.cx-deny-group[data-tone="bad"]{border-color:color-mix(in srgb,#ff7586 35%,var(--line))}
+.cx-deny-group[data-tone="warn"]{border-color:color-mix(in srgb,#f0b429 35%,var(--line))}
+.cx-deny-group[data-tone="info"]{border-color:color-mix(in srgb,#5b9cff 35%,var(--line))}
+.cx-deny-chips{display:flex;flex-wrap:wrap;gap:6px}
+.cx-deny-chip{
+  display:inline-flex;align-items:center;gap:6px;max-width:100%;
+  border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 10px;
+  background:color-mix(in srgb,var(--text) 4%,transparent);font-size:12px;line-height:1.2;
+}
+.cx-deny-chip[data-kind="regex"]{
+  border-style:dashed;color:var(--muted);
+}
+.cx-deny-chip[data-editing="1"]{
+  border-color:color-mix(in srgb,#5b9cff 55%,var(--line));
+  background:color-mix(in srgb,#5b9cff 10%,transparent);
+}
+.cx-deny-chip code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:11.5px;font-weight:650;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:18rem;
+}
+.cx-deny-chip button{
+  appearance:none;border:0;background:transparent;color:var(--muted);
+  cursor:pointer;padding:0 4px;font-size:14px;line-height:1;border-radius:999px;
+}
+.cx-deny-chip button:hover{color:#ff7586;background:color-mix(in srgb,#ff7586 12%,transparent)}
+.cx-deny-chip .cx-deny-edit{font-size:11px;font-weight:650;letter-spacing:.2px}
+.cx-deny-chip .cx-deny-edit:hover{color:#5b9cff;background:color-mix(in srgb,#5b9cff 12%,transparent)}

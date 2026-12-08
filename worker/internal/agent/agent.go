@@ -102,6 +102,15 @@ func New(cfg config.Config, eng *lifecycle.Engine) (*Agent, error) {
 		hc:     hc,
 		seen: map[string]bool{}, ops: make(chan proto.Operation, 64), fileWake: make(chan struct{}, 1),
 	}
+	dockerMgr.OnWAFEdgeHold = func(targetID string, hold bool) error {
+		if agent.Managed == nil || !strings.HasPrefix(targetID, "ma-") {
+			return nil
+		}
+		if hold {
+			return agent.Managed.HoldGateway(targetID)
+		}
+		return agent.Managed.ReleaseGateway(targetID)
+	}
 	databases.Transfer = agent.databaseTransfer
 	guard := layerguard.New(config.StateDir())
 	gw, err := sshgateway.NewManager(config.StateDir(), cfg.ControllerURL, hc, guard, eng.SSHInstanceInfo)
@@ -189,6 +198,12 @@ func (a *Agent) capacity() scheduler.Capacity {
 			cp.DockerHost = eng.Host
 		}
 		cp.WAFReady, cp.WAFVersion, cp.WAFError = a.Docker.WAFEngineStatus()
+		if st := a.Docker.WAFEnginesStatus(); len(st) > 0 {
+			cp.WAFEngines = make(map[string]scheduler.WAFEngineCap, len(st))
+			for id, eng := range st {
+				cp.WAFEngines[id] = scheduler.WAFEngineCap{Ready: eng.Ready, Image: eng.Image, Error: eng.Err}
+			}
+		}
 	}
 	cp.SwapCommitted = swap
 	if pool := a.S3Pool.Capacity(); pool.S3Node {
@@ -239,6 +254,9 @@ func (a *Agent) capacity() scheduler.Capacity {
 // Run heartbeats until ctx is cancelled. Operations execute serially in a separate goroutine so a slow
 // image pull never blocks heartbeats. The controller being unreachable never stops running instances.
 func (a *Agent) Run(ctx context.Context) {
+	if a.Kubernetes != nil {
+		a.Kubernetes.StartShellAPI(ctx)
+	}
 	a.S3Pool.Start(ctx)
 	if a.Managed != nil {
 		a.Managed.PrepareMissingInBackground(ctx)
@@ -372,6 +390,10 @@ func (a *Agent) beat(ctx context.Context) error {
 			a.runKubernetesOperation(ctx, op)
 			continue
 		}
+		if op.Action == proto.ActionCKSShell {
+			a.runCKSShell(op)
+			continue
+		}
 		if op.Action == "cancel-execution" {
 			a.mu.Lock()
 			if a.cancelledExecutions == nil {
@@ -388,7 +410,7 @@ func (a *Agent) beat(ctx context.Context) error {
 		}
 		// File explorer ops run inline so they are not stuck behind image pulls /
 		// StateGuard work on the serial executor, then wake an immediate heartbeat.
-		if op.VolumeFile != nil || op.InstanceFile != nil || op.Action == "volume-file" || op.Action == "instance-file" {
+		if op.VolumeFile != nil || op.InstanceFile != nil || op.Action == "volume-file" || op.Action == "instance-file" || op.Action == "cks-file" {
 			a.runFileOperation(op)
 			continue
 		}
@@ -407,6 +429,9 @@ func (a *Agent) runFileOperation(op proto.Operation) {
 	if op.VolumeFile != nil {
 		result, fileErr := a.Engine.ManageVolumeFile(*op.VolumeFile)
 		volumeFile, err = &result, fileErr
+	} else if op.Action == "cks-file" && op.InstanceFile != nil {
+		result, fileErr := lifecycle.ManageHostFile(*op.InstanceFile)
+		volumeFile, err = &result, fileErr
 	} else if op.InstanceFile != nil {
 		result, fileErr := a.Engine.ManageInstanceFile(*op.InstanceFile)
 		volumeFile, err = &result, fileErr
@@ -421,6 +446,33 @@ func (a *Agent) runFileOperation(op proto.Operation) {
 	a.addResult(r)
 }
 
+func (a *Agent) runCKSShell(op proto.Operation) {
+	// Ack immediately so the serial op queue stays free while the PTY session runs.
+	a.addResult(proto.OpResult{OpID: op.ID, OK: true})
+	go func(op proto.Operation) {
+		if a.Kubernetes == nil {
+			log.Printf("cks-shell %s: kubernetes manager unavailable", op.ID)
+			return
+		}
+		clusterID := strings.TrimSpace(op.InstanceID)
+		if clusterID == "" {
+			log.Printf("cks-shell %s: missing cluster id", op.ID)
+			return
+		}
+		kc, display, lab, err := a.Kubernetes.PrepareShellKubeconfig(clusterID)
+		if err != nil {
+			log.Printf("cks-shell %s: %v", op.ID, err)
+			return
+		}
+		if name := strings.TrimSpace(op.Username); name != "" {
+			display = name
+		}
+		if err := lifecycle.CKSShellAttach(clusterID, kc, display, op.ConnectXRelayURL, op.ConnectXRelaySSH, op.ConnectXHostKey, op.ConnectXRelaySID, a.Kubernetes.ShellSockPath(), lab); err != nil {
+			log.Printf("cks-shell %s attach: %v", op.ID, err)
+		}
+	}(op)
+}
+
 func (a *Agent) requeue(r []proto.OpResult) {
 	a.mu.Lock()
 	a.results = append(r, a.results...)
@@ -431,7 +483,7 @@ func (a *Agent) addResult(r proto.OpResult) {
 	a.mu.Lock()
 	a.results = append(a.results, r)
 	a.mu.Unlock()
-	if strings.HasPrefix(r.OpID, "fileop/") || strings.HasPrefix(r.OpID, "ifileop/") {
+	if strings.HasPrefix(r.OpID, "fileop/") || strings.HasPrefix(r.OpID, "ifileop/") || strings.HasPrefix(r.OpID, "cksfileop/") {
 		a.signalFileWake()
 	}
 }
@@ -530,6 +582,9 @@ func (a *Agent) executor(ctx context.Context) {
 			var backupArtifact []byte
 			if err == nil && op.VolumeFile != nil {
 				result, fileErr := a.Engine.ManageVolumeFile(*op.VolumeFile)
+				volumeFile, err = &result, fileErr
+			} else if err == nil && op.Action == "cks-file" && op.InstanceFile != nil {
+				result, fileErr := lifecycle.ManageHostFile(*op.InstanceFile)
 				volumeFile, err = &result, fileErr
 			} else if err == nil && op.InstanceFile != nil {
 				result, fileErr := a.Engine.ManageInstanceFile(*op.InstanceFile)

@@ -40,7 +40,7 @@ func advancedProtectionCatalog() []protectionFeature {
 		{15, "filevps", "Binary Integrity Protection", "partial", "P1", "FIM baselines; write-block only via RO mount"},
 		// Access
 		{16, "access", "SSH Login Block", "live", "", "Per-VPS ssh_login_blocked"},
-		{17, "access", "SSH Key-Only Authentication", "live", "", "PasswordAuthentication off via password_auth=false"},
+		{17, "access", "Terminal Password Lock", "live", "", "Locks browser Terminal root-password login via password_auth=false"},
 		{18, "access", "SSH Brute-Force Protection", "partial", "", "Auth failures → detections; suggest firewall deny"},
 		{19, "access", "Root SSH Login Restriction", "partial", "", "Key-only uses prohibit-password"},
 		{20, "access", "SSH IP Allowlist", "live", "", "Use Firewall VPS rules on mapped SSH port"},
@@ -971,14 +971,11 @@ func (s *Server) setSSHKeyOnly(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "instance not found")
 		return
 	}
-	// enabled=true means key-only → PasswordAuth false
+	// enabled=true locks Terminal root-password login (PasswordAuth false).
+	// ConnectX pairing remains separate; no SSH public key required.
 	wantPassword := !*in.Enabled
 	if inst.Spec.PasswordAuth == wantPassword {
-		writeJSON(w, 200, map[string]any{"id": id, "ssh_key_only": *in.Enabled, "unchanged": true})
-		return
-	}
-	if *in.Enabled && inst.Spec.SSHAuthorizedKey == "" {
-		fail(w, 400, "ssh_authorized_key required before enabling key-only auth")
+		writeJSON(w, 200, map[string]any{"id": id, "ssh_key_only": *in.Enabled, "terminal_password_locked": *in.Enabled, "unchanged": true})
 		return
 	}
 	previous := inst
@@ -993,11 +990,11 @@ func (s *Server) setSSHKeyOnly(w http.ResponseWriter, r *http.Request) {
 		Action: proto.ActionUpdatePasswordAuth, InstanceID: id, Spec: &spec,
 	}); err != nil {
 		_ = s.Store.SaveInstance(previous)
-		fail(w, 500, "could not queue key-only update")
+		fail(w, 500, "could not queue terminal password lock update")
 		return
 	}
-	s.audit(r, "instance.ssh_key_only", id, strconv.FormatBool(*in.Enabled), nil)
-	writeJSON(w, 202, map[string]any{"id": id, "ssh_key_only": *in.Enabled, "password_auth": wantPassword, "queued": true})
+	s.audit(r, "instance.terminal_password_lock", id, strconv.FormatBool(*in.Enabled), nil)
+	writeJSON(w, 202, map[string]any{"id": id, "ssh_key_only": *in.Enabled, "terminal_password_locked": *in.Enabled, "password_auth": wantPassword, "queued": true})
 }
 
 func (s *Server) setVolumeDeleteProtection(w http.ResponseWriter, r *http.Request) {

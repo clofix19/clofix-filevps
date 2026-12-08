@@ -57,15 +57,23 @@
   }
   fillPorts(editing&&editing.resource===item.resource&&editing.resource_id===item.id?editing.port:item.port);
  }
+ function closeRecordDialog(){
+  $('dns-record-dialog')?.close();
+ }
  function clearRecordForm(){
   editing=null;
   $('dns-record-id').value='';
-  $('dns-record-form').reset();
-  $('dns-record-ttl').value='60';
-  $('dns-record-port').value='0';
-  $('dns-record-save').textContent='Add record';
-  $('dns-record-cancel').hidden=true;
+  $('dns-record-form')?.reset();
+  if($('dns-record-ttl'))$('dns-record-ttl').value='60';
+  if($('dns-record-port'))$('dns-record-port').value='0';
+  if($('dns-record-save'))$('dns-record-save').textContent='Add record';
+  if($('dns-record-title'))$('dns-record-title').textContent='Add DNS record';
+  if($('dns-record-message'))$('dns-record-message').textContent='';
   fillTargets();
+ }
+ function openRecordCreate(){
+  clearRecordForm();
+  $('dns-record-dialog')?.showModal();
  }
  function editRecord(rec){
   editing=rec;
@@ -80,9 +88,10 @@
   $('dns-record-ttl').value=rec.ttl||60;
   $('dns-record-description').value=rec.description||'';
   fillPorts(rec.port||0);
-  $('dns-record-save').textContent='Save record';
-  $('dns-record-cancel').hidden=false;
-  $('dns-record-form').scrollIntoView({behavior:'smooth',block:'center'});
+  if($('dns-record-save'))$('dns-record-save').textContent='Save record';
+  if($('dns-record-title'))$('dns-record-title').textContent='Edit DNS record';
+  if($('dns-record-message'))$('dns-record-message').textContent='';
+  $('dns-record-dialog')?.showModal();
  }
  function displayValue(rec){return rec.port?`${rec.value} :${rec.port}`:rec.value;}
  function renderOverview(){
@@ -114,16 +123,17 @@
   row(table,['Name','Type','Value','Port','TTL','Source','Resource','Description','Actions'],true);
   const records=zone.records||[];
   if(!records.length){row(table,['No DNS records yet. Create a VPS, load balancer, CKS cluster, database or app, or add a record.','','','','','','','','']);return;}
+  const pageMsg=$('dns-record-page-message');
   for(const rec of records){
    const actions=document.createElement('div');
    actions.className='row-actions';
    if(rec.source==='manual'){
     const edit=document.createElement('button');
     edit.type='button';edit.className='small-btn';edit.textContent='Edit';
-    edit.onclick=()=>{editRecord(rec);$('dns-record-message').textContent='Editing '+rec.name+'.';};
+    edit.onclick=()=>editRecord(rec);
     const del=document.createElement('button');
     del.type='button';del.className='danger small-btn';del.textContent='Delete';
-    del.onclick=async()=>{del.disabled=true;try{await api('DELETE',`/api/dns/records/${encodeURIComponent(rec.id)}`);$('dns-record-message').textContent='Record deleted.';clearRecordForm();await loadDNS();}catch(e){$('dns-record-message').textContent=e.message;}finally{del.disabled=false;}};
+    del.onclick=async()=>{del.disabled=true;try{await api('DELETE',`/api/dns/records/${encodeURIComponent(rec.id)}`);if(pageMsg)pageMsg.textContent='Record deleted.';clearRecordForm();closeRecordDialog();await loadDNS();}catch(e){if(pageMsg)pageMsg.textContent=e.message;}finally{del.disabled=false;}};
     actions.append(edit,del);
    }
    row(table,[rec.name,rec.type,displayValue(rec),rec.port||'-',rec.ttl,rec.source,rec.resource_id?`${rec.resource} · ${rec.resource_id}`:rec.resource,rec.description||'-',actions]);
@@ -250,6 +260,9 @@
   try{await loadCertificates();}catch(e){if($('dns-cert-message'))$('dns-cert-message').textContent=e.message;}
  }
 
+ $('dns-record-add')?.addEventListener('click',openRecordCreate);
+ $('dns-record-close')?.addEventListener('click',()=>{clearRecordForm();closeRecordDialog();});
+ $('dns-record-cancel')?.addEventListener('click',()=>{clearRecordForm();closeRecordDialog();});
  $('dns-record-resource')?.addEventListener('change',fillTargets);
  $('dns-record-target')?.addEventListener('change',applyTarget);
  $('dns-zone-form')?.addEventListener('submit',async e=>{
@@ -261,22 +274,22 @@
   }catch(err){msg.textContent=err.message;}
  });
  $('dns-record-form')?.addEventListener('submit',async e=>{
-  e.preventDefault();const msg=$('dns-record-message');
+  e.preventDefault();const msg=$('dns-record-message'),pageMsg=$('dns-record-page-message');
   const resource=$('dns-record-resource').value,target=$('dns-record-target').value,id=$('dns-record-id').value.trim();
   const body={name:$('dns-record-name').value.trim(),type:$('dns-record-type').value,value:$('dns-record-value').value.trim(),port:recordPort(),ttl:Number($('dns-record-ttl').value)||0,description:$('dns-record-description').value.trim(),resource,resource_id:resource==='manual'?'':target};
   try{
    if(id){
     await api('PUT',`/api/dns/records/${encodeURIComponent(id)}`,body);
-    msg.textContent='Record updated.';
+    if(pageMsg)pageMsg.textContent='Record updated.';
    }else{
     await api('POST','/api/dns/records',body);
-    msg.textContent=resource==='manual'?'Manual record added.':'Record added for the selected '+resource+'.';
+    if(pageMsg)pageMsg.textContent=resource==='manual'?'Manual record added.':'Record added for the selected '+resource+'.';
    }
    clearRecordForm();
+   closeRecordDialog();
    await loadDNS();
-  }catch(err){msg.textContent=err.message;}
+  }catch(err){if(msg)msg.textContent=err.message;}
  });
- $('dns-record-cancel')?.addEventListener('click',()=>{clearRecordForm();$('dns-record-message').textContent='';});
  $('dns-zonefile-download')?.addEventListener('click',async()=>{
   try{await downloadZoneFile();$('dns-zonefile-message').textContent='Zone file downloaded.';}catch(e){$('dns-zonefile-message').textContent=e.message;}
  });

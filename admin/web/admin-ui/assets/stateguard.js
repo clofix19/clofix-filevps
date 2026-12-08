@@ -454,11 +454,12 @@
   if(!d||typeof d!=='object')return String(raw);
   if(d.message&&d.to) return `→ “${d.message}” (${String(d.to).slice(0,14)})`;
   if(d.to_message) return `→ “${d.to_message}”`;
+  if(d.local_path) return String(d.local_path);
   if(d.commit_id) return String(d.commit_id).slice(0,14);
   if(d.text) return d.text;
-  const keys=['from','to','new_commit','commit_id','message','artifact','kid'];
+  const keys=['from','to','new_commit','commit_id','message','artifact','kid','local_path','mode','enabled'];
   const parts=[];
-  keys.forEach(k=>{ if(d[k]) parts.push(`${k}=${String(d[k]).slice(0,18)}`); });
+  keys.forEach(k=>{ if(d[k]!=null&&d[k]!=='') parts.push(`${k}=${String(d[k]).slice(0,28)}`); });
   return parts.join(' · ')||'';
  }
 
@@ -496,7 +497,8 @@
    const release=stabilizeWrap(table);
    const frag=document.createDocumentFragment();
    const head=document.createElement('tr');
-   ['When','Action','Result','Detail','Actor'].forEach(t=>{ const th=document.createElement('th'); th.textContent=t; head.appendChild(th); });
+   // Use "Event" not "Action" — columns.js hides headers named Action/Actions (row buttons).
+   ['When','Event','Result','Detail','Actor'].forEach(t=>{ const th=document.createElement('th'); th.textContent=t; head.appendChild(th); });
    frag.appendChild(head);
    if(!events.length){
     const tr=document.createElement('tr');
@@ -686,4 +688,5 @@
    loadStateGuard(false);
   },12000);
  });
+ window.loadStateGuard=()=>loadStateGuard(true);
 })();

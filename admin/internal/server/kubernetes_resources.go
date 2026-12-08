@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,19 +14,20 @@ import (
 )
 
 type kubernetesResourceRequest struct {
-	YAML      string            `json:"yaml"`
-	Action    string            `json:"action"`
-	Namespace string            `json:"namespace"`
-	Name      string            `json:"name"`
-	Kind      string            `json:"kind"`
-	Replicas  int               `json:"replicas"`
-	Image     string            `json:"image"`
-	Port      int               `json:"port"`
-	Type      string            `json:"type"`
-	Storage   string            `json:"storage"`
-	Data      map[string]string `json:"data"`
-	Schedule  string            `json:"schedule"`
-	Selector  string            `json:"selector"`
+	YAML             string            `json:"yaml"`
+	Action           string            `json:"action"`
+	Namespace        string            `json:"namespace"`
+	Name             string            `json:"name"`
+	Kind             string            `json:"kind"`
+	Replicas         int               `json:"replicas"`
+	Image            string            `json:"image"`
+	Port             int               `json:"port"`
+	Type             string            `json:"type"`
+	Storage          string            `json:"storage"`
+	Data             map[string]string `json:"data"`
+	Schedule         string            `json:"schedule"`
+	Selector         string            `json:"selector"`
+	ImagePullSecret  string            `json:"image_pull_secret"`
 }
 
 func (s *Server) getKubernetesCatalog(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +98,20 @@ func (s *Server) getKubernetesCatalog(w http.ResponseWriter, r *http.Request) {
 		}
 		s.databases.Unlock()
 	}
+	regOut := []map[string]any{}
+	if s.docker != nil {
+		s.docker.mu.Lock()
+		for _, reg := range s.docker.Registries {
+			if !canAccessDocker(r, reg.Owner) {
+				continue
+			}
+			regOut = append(regOut, map[string]any{
+				"id": reg.ID, "name": reg.Name, "provider": normalizeDockerRegistryProvider(reg.Provider),
+				"server": reg.Server, "region": reg.Region, "account_id": reg.AccountID, "username": reg.Username,
+			})
+		}
+		s.docker.mu.Unlock()
+	}
 	writeJSON(w, 200, map[string]any{
 		"cluster_id":     cluster.ID,
 		"load_balancers": lbs,
@@ -104,7 +120,8 @@ func (s *Server) getKubernetesCatalog(w http.ResponseWriter, r *http.Request) {
 		"s3":             s3Out,
 		"vps":            vpsOut,
 		"databases":      dbOut,
-		"note":           "CKS attaches existing CloFix LB, volume, EFS, S3, FileVPS and managed database resources. Attach databases from Databases → Properties → Connect.",
+		"registries":     regOut,
+		"note":           "CKS attaches CloFix LB, volume, EFS, S3, FileVPS, managed databases, and Docker Hub/AWS ECR registry accounts as imagePullSecrets.",
 		"integrations":   cluster.Integrations,
 	})
 }
@@ -436,9 +453,93 @@ stringData:
 			yamlQuote(dbAttach.Env["DATABASE_URL"]), yamlQuote(dbAttach.Env["DATABASE_VPC_URL"]),
 			yamlQuote(dbAttach.Env["DB_CA"]), yamlQuote(ca))
 		return yaml, item, nil
+	case "registry", "docker-registry", "dockerhub", "ecr":
+		if s.docker == nil {
+			return "", item, fmt.Errorf("docker registry accounts unavailable")
+		}
+		s.docker.mu.Lock()
+		rr, ok := s.docker.Registries[id]
+		s.docker.mu.Unlock()
+		if !ok || (!admin && !s.canAccessAccount(p, rr.Owner)) {
+			return "", item, fmt.Errorf("registry account not found")
+		}
+		auth, err := s.resolveDockerRegistryAuth(rr)
+		if err != nil {
+			return "", item, err
+		}
+		server := strings.TrimSpace(auth.Server)
+		if server == "" {
+			server = "https://index.docker.io/v1/"
+		}
+		cfg, err := dockerConfigJSON(server, auth.Username, auth.Password)
+		if err != nil {
+			return "", item, err
+		}
+		item.Kind, item.Name, item.K8sKind = "registry", rr.Name, "Secret"
+		item.K8sName = kubernetesObjectName(name, rr.Name, rr.ID)
+		provider := normalizeDockerRegistryProvider(rr.Provider)
+		yaml := fmt.Sprintf(`apiVersion: v1
+kind: Secret
+metadata:
+  name: %s
+  namespace: %s
+  annotations:
+    clofix.io/registry: %s
+    clofix.io/registry-provider: %s
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: %s
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+  namespace: %s
+imagePullSecrets:
+- name: %s
+`, item.K8sName, ns, rr.ID, provider, yamlQuote(cfg), ns, item.K8sName)
+		return yaml, item, nil
 	default:
-		return "", item, fmt.Errorf("kind must be lb, volume, efs, s3, vps or database")
+		return "", item, fmt.Errorf("kind must be lb, volume, efs, s3, vps, database or registry")
 	}
+}
+
+func dockerConfigJSON(server, username, password string) (string, error) {
+	server = strings.TrimSpace(server)
+	username = strings.TrimSpace(username)
+	if server == "" || username == "" || password == "" {
+		return "", fmt.Errorf("registry credentials are incomplete")
+	}
+	auth := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	payload := map[string]any{"auths": map[string]any{server: map[string]string{
+		"username": username, "password": password, "auth": auth,
+	}}}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func k8sImagePullSecretsYAML(secret, indent string) string {
+	secret = strings.ToLower(strings.TrimSpace(secret))
+	if secret == "" {
+		return ""
+	}
+	secret = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			return r
+		}
+		if r == '_' || r == '.' || r == ' ' {
+			return '-'
+		}
+		return -1
+	}, secret)
+	secret = strings.Trim(secret, "-")
+	if !kubernetes.Name.MatchString(secret) {
+		return ""
+	}
+	return indent + "imagePullSecrets:\n" + indent + "- name: " + secret + "\n"
 }
 
 func clofixLBURL(b *loadBalancer) string {
@@ -537,12 +638,12 @@ spec:
       labels:
         app: %s
     spec:
-      containers:
+%s      containers:
       - name: %s
         image: %s
         ports:
         - containerPort: %d
-`, name, ns, replicas, selector, selector, name, image, port), nil
+`, name, ns, replicas, selector, selector, k8sImagePullSecretsYAML(in.ImagePullSecret, "      "), name, image, port), nil
 	case "service":
 		return fmt.Sprintf(`apiVersion: v1
 kind: Service
@@ -620,10 +721,10 @@ spec:
   template:
     spec:
       restartPolicy: Never
-      containers:
+%s      containers:
       - name: %s
         image: %s
-`, name, ns, name, image), nil
+`, name, ns, k8sImagePullSecretsYAML(in.ImagePullSecret, "      "), name, image), nil
 	case "cronjob":
 		schedule := strings.TrimSpace(in.Schedule)
 		if schedule == "" {
@@ -641,10 +742,10 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
-          containers:
+%s          containers:
           - name: %s
             image: %s
-`, name, ns, yamlQuote(schedule), name, image), nil
+`, name, ns, yamlQuote(schedule), k8sImagePullSecretsYAML(in.ImagePullSecret, "          "), name, image), nil
 	case "ingress":
 		return fmt.Sprintf(`apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -680,12 +781,12 @@ spec:
       labels:
         app: %s
     spec:
-      containers:
+%s      containers:
       - name: %s
         image: %s
         ports:
         - containerPort: %d
-`, name, ns, selector, selector, name, image, port), nil
+`, name, ns, selector, selector, k8sImagePullSecretsYAML(in.ImagePullSecret, "      "), name, image, port), nil
 	case "statefulset":
 		return fmt.Sprintf(`apiVersion: apps/v1
 kind: StatefulSet
@@ -703,12 +804,12 @@ spec:
       labels:
         app: %s
     spec:
-      containers:
+%s      containers:
       - name: %s
         image: %s
         ports:
         - containerPort: %d
-`, name, ns, selector, replicas, selector, selector, name, image, port), nil
+`, name, ns, selector, replicas, selector, selector, k8sImagePullSecretsYAML(in.ImagePullSecret, "      "), name, image, port), nil
 	case "networkpolicy":
 		return fmt.Sprintf(`apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -98,6 +98,10 @@ func (p *Postgres) EnsureSchema() error {
 			actor TEXT NOT NULL DEFAULT '', action TEXT NOT NULL, result TEXT NOT NULL DEFAULT '',
 			source_ip TEXT NOT NULL DEFAULT '', detail JSONB)`,
 		`CREATE INDEX IF NOT EXISTS cf_ssh_access_events_instance_at ON cf_ssh_access_events(instance_id, at DESC)`,
+		`ALTER TABLE cf_ssh_sessions ADD COLUMN IF NOT EXISTS access_minutes INT NOT NULL DEFAULT 0`,
+		`ALTER TABLE cf_ssh_sessions ADD COLUMN IF NOT EXISTS relay_session_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE cf_ssh_access_events ADD COLUMN IF NOT EXISTS prev_hash TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE cf_ssh_access_events ADD COLUMN IF NOT EXISTS event_hash TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := p.db.Exec(ddl); err != nil {
 			return err

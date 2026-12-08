@@ -1,0 +1,8 @@
+# CloFix ConnectX client — install as /etc/clofix/config.cf
+# Client stores Discovery + trust pub only (never Admin URL).
+# Env CLOFIX_* overrides these values when set.
+
+discovery_url=http://127.0.0.1:8092
+relay_url=http://127.0.0.1:8091
+route=C9X1
+discovery_public_key=

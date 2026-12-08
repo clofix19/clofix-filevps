@@ -3,27 +3,59 @@
   <div class="section-head"><div><p class="eyebrow">Compute</p><h2>CKS</h2><p>CloFix Kubernetes Service on dedicated workers. FileVPS guests cannot run kubelet. Local Compose uses a lab executor until a host worker has kubeadm.</p></div><button class="primary" id="cks-create" type="button">＋ Create cluster</button></div>
   <article class="panel database-activity-card" aria-labelledby="cks-activity-title"><div class="database-activity-icon" aria-hidden="true">↻</div><div><span class="eyebrow" id="cks-activity-title">Live activity</span><p class="message" id="cks-message" role="status" aria-live="polite">No CKS activity yet.</p></div></article>
   <div class="sync-warning database-readiness" id="cks-readiness" role="status" aria-live="polite" hidden></div>
+  <div class="form-block" style="margin-bottom:12px">
+    <div class="form-grid" style="align-items:end">
+      <div class="form-field"><label for="cks-cluster-select">Active cluster</label><select id="cks-cluster-select"></select></div>
+      <div class="form-actions row-actions">
+        <button class="secondary" id="cks-goto-monitor" type="button">Monitor</button>
+        <button class="secondary" id="cks-goto-resources" type="button">Manage resources</button>
+        <button class="secondary" id="cks-goto-terminal" type="button">Terminal</button>
+        <button class="secondary" id="cks-refresh" type="button">Refresh</button>
+      </div>
+    </div>
+    <p class="muted" id="cks-active-note">Select a cluster to manage and monitor from every section.</p>
+  </div>
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="CKS sections">
-      <a href="#cks-clusters" data-settings-link aria-controls="cks-clusters" aria-current="location"><strong>Clusters</strong><span>Inventory and selected cluster</span></a>
+      <a href="#cks-overview" data-settings-link aria-controls="cks-overview" aria-current="location"><strong>Overview</strong><span>Fleet health and readiness</span></a>
+      <a href="#cks-clusters" data-settings-link aria-controls="cks-clusters"><strong>Clusters</strong><span>Inventory and cluster detail</span></a>
+      <a href="#cks-monitor" data-settings-link aria-controls="cks-monitor"><strong>Monitoring</strong><span>Pods, workloads, node health</span></a>
+      <a href="#cks-nodes" data-settings-link aria-controls="cks-nodes"><strong>Nodes</strong><span>Control plane and workers</span></a>
       <a href="#cks-workloads" data-settings-link aria-controls="cks-workloads"><strong>Resources</strong><span>Namespaces, pods, services, secrets</span></a>
-      <a href="#cks-integrate" data-settings-link aria-controls="cks-integrate"><strong>CloFix attach</strong><span>LB, FileVPS, volume, EFS, S3</span></a>
+      <a href="#cks-terminal" data-settings-link aria-controls="cks-terminal"><strong>Terminal</strong><span>Linux shell · kubectl on control plane</span></a>
+      <a href="#cks-integrate" data-settings-link aria-controls="cks-integrate"><strong>CloFix attach</strong><span>LB, FileVPS, volume, EFS, S3, Hub/ECR</span></a>
       <a href="#cks-pools" data-settings-link aria-controls="cks-pools"><strong>VPS groups</strong><span>Workers that run pods and Services</span></a>
       <a href="#cks-helm" data-settings-link aria-controls="cks-helm"><strong>Helm</strong><span>Install or upgrade charts</span></a>
       <a href="#cks-addons" data-settings-link aria-controls="cks-addons"><strong>Storage &amp; ingress</strong><span>CSI class, IngressClass, RBAC, HPA</span></a>
       <a href="#cks-ops" data-settings-link aria-controls="cks-ops"><strong>HA &amp; backups</strong><span>etcd backup, restore, upgrades</span></a>
-      <a href="#cks-events" data-settings-link aria-controls="cks-events"><strong>Events</strong><span>Cluster and CKS events</span></a>
+      <a href="#cks-events" data-settings-link aria-controls="cks-events"><strong>Events</strong><span>Cluster Kubernetes events</span></a>
+      <a href="#cks-jobs" data-settings-link aria-controls="cks-jobs"><strong>Jobs</strong><span>CKS provisioning and ops jobs</span></a>
     </nav>
     <div class="settings-content">
-      <div class="settings-section" id="cks-clusters" data-settings-panel aria-labelledby="cks-heading-clusters">
-        <h2 id="cks-heading-clusters" class="visually-hidden" tabindex="-1">Clusters</h2>
+      <div class="settings-section" id="cks-overview" data-settings-panel aria-labelledby="cks-heading-overview">
+        <h2 id="cks-heading-overview" class="visually-hidden" tabindex="-1">Overview</h2>
         <div class="stats-grid database-stats">
           <article class="stat-card"><span>Clusters</span><strong id="cks-cluster-count">-</strong><small id="cks-cluster-note">Loading inventory…</small></article>
           <article class="stat-card"><span>Running</span><strong id="cks-ready-count">-</strong><small id="cks-ready-note">Checking health…</small></article>
           <article class="stat-card"><span>Ready workers</span><strong id="cks-worker-count">-</strong><small id="cks-worker-note">Checking Kubernetes capability…</small></article>
           <article class="stat-card"><span>Active jobs</span><strong id="cks-job-count">-</strong><small id="cks-job-note">Checking activity…</small></article>
         </div>
-        <div class="panel"><div class="section-head"><div><h3>Clusters</h3><p class="muted" id="cks-compat-note">Loading compatibility…</p></div><button class="secondary" id="cks-refresh" type="button">Refresh</button></div><div class="table-wrap"><table id="cks-clusters-table"></table></div></div>
+        <div class="panel"><div class="section-head"><div><h3>Fleet readiness</h3><p class="muted" id="cks-compat-note">Loading compatibility…</p></div></div>
+          <div class="resource-grid" id="cks-overview-metrics">
+            <div><strong>Pods running</strong><span id="cks-ov-pods-run">-</span></div>
+            <div><strong>Pods not ready</strong><span id="cks-ov-pods-bad">-</span></div>
+            <div><strong>Deployments ready</strong><span id="cks-ov-deploy">-</span></div>
+            <div><strong>Services</strong><span id="cks-ov-svc">-</span></div>
+            <div><strong>Nodes</strong><span id="cks-ov-nodes">-</span></div>
+            <div><strong>Failed jobs</strong><span id="cks-ov-jobs-fail">-</span></div>
+          </div>
+          <p class="muted" id="cks-overview-hint">Open Monitoring for the selected cluster, or Clusters to create and edit.</p>
+          <div class="row-actions"><button class="secondary" id="cks-overview-monitor" type="button">Open monitoring</button><button class="secondary" id="cks-overview-clusters" type="button">Open clusters</button></div>
+        </div>
+      </div>
+      <div class="settings-section" id="cks-clusters" data-settings-panel aria-labelledby="cks-heading-clusters" hidden>
+        <h2 id="cks-heading-clusters" class="visually-hidden" tabindex="-1">Clusters</h2>
+        <div class="panel"><div class="section-head"><div><h3>Clusters</h3><p class="muted">Create, open, monitor, and manage each CKS cluster.</p></div><button class="primary" id="cks-create-inline" type="button">＋ Create cluster</button></div><div class="table-wrap"><table id="cks-clusters-table"></table></div></div>
         <div class="panel" id="cks-cluster-panel" hidden>
           <div class="section-head"><div><h3 id="cks-cluster-title">Cluster details</h3><p id="cks-cluster-meta" class="muted"></p></div>
             <button class="secondary" id="cks-edit" type="button">Edit cluster</button>
@@ -39,7 +71,38 @@
           </div>
           <h4>Nodes</h4>
           <div class="table-wrap"><table id="cks-nodes-table"></table></div>
+          <div class="row-actions" style="margin-top:12px">
+            <button class="secondary" id="cks-cluster-goto-monitor" type="button">Open monitoring</button>
+            <button class="secondary" id="cks-cluster-goto-resources" type="button">Open resources</button>
+            <button class="secondary" id="cks-cluster-goto-nodes" type="button">Open nodes</button>
+          </div>
         </div>
+      </div>
+      <div class="panel settings-section" id="cks-monitor" data-settings-panel aria-labelledby="cks-heading-monitor" hidden>
+        <div class="section-head"><div><h3 id="cks-heading-monitor" tabindex="-1">Monitoring</h3><p class="muted" id="cks-monitor-meta">Select a cluster to watch pod and workload health.</p></div>
+          <button class="secondary" id="cks-monitor-refresh" type="button">Refresh</button>
+        </div>
+        <div class="stats-grid database-stats">
+          <article class="stat-card"><span>Pods running</span><strong id="cks-mon-pods-run">-</strong><small id="cks-mon-pods-note">Phase Running</small></article>
+          <article class="stat-card"><span>Pods pending / failed</span><strong id="cks-mon-pods-bad">-</strong><small>Needs attention</small></article>
+          <article class="stat-card"><span>Workloads ready</span><strong id="cks-mon-ready">-</strong><small id="cks-mon-ready-note">Deploy / STS / DS</small></article>
+          <article class="stat-card"><span>Restarts</span><strong id="cks-mon-restarts">-</strong><small>Sum of pod restarts</small></article>
+        </div>
+        <div class="panel"><div class="section-head"><div><h4>Problem pods</h4><p class="muted">Pending, Failed, Unknown, or CrashLoop-style restarts.</p></div></div>
+          <div class="table-wrap"><table id="cks-monitor-pods"></table></div>
+        </div>
+        <div class="panel"><div class="section-head"><div><h4>Workload readiness</h4><p class="muted">Deployments, StatefulSets and DaemonSets that are not fully ready.</p></div></div>
+          <div class="table-wrap"><table id="cks-monitor-workloads"></table></div>
+        </div>
+        <div class="panel"><div class="section-head"><div><h4>Recent cluster events</h4></div><a class="secondary" href="#cks-events" data-settings-link aria-controls="cks-events">All events</a></div>
+          <div class="table-wrap"><table id="cks-monitor-events"></table></div>
+        </div>
+      </div>
+      <div class="panel settings-section" id="cks-nodes" data-settings-panel aria-labelledby="cks-heading-nodes" hidden>
+        <div class="section-head"><div><h3 id="cks-heading-nodes" tabindex="-1">Nodes</h3><p class="muted" id="cks-nodes-meta">Control-plane and worker nodes for the active cluster.</p></div>
+          <button class="secondary" id="cks-nodes-refresh" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap"><table id="cks-nodes-page-table"></table></div>
       </div>
       <div class="panel settings-section" id="cks-workloads" data-settings-panel aria-labelledby="cks-heading-workloads" hidden>
         <div class="section-head"><div><h3 id="cks-heading-workloads" tabindex="-1">Resources</h3><p class="muted">EKS-style workload console. Create from the form, apply YAML, then scale, restart or delete. Secrets store names only in inventory.</p></div>
@@ -91,8 +154,95 @@
           <div class="cks-resource-panel" id="cks-tab-logs" role="tabpanel" data-cks-panel="logs" hidden><pre id="cks-logs" class="log-view">Select a pod to request logs.</pre></div>
         </div>
       </div>
+      <div class="panel settings-section" id="cks-terminal" data-settings-panel aria-labelledby="cks-heading-terminal" hidden>
+        <div class="section-head vps-term-head">
+          <div>
+            <h3 id="cks-heading-terminal" tabindex="-1">Cluster terminal</h3>
+            <p class="muted" id="cks-term-sub">Linux shell on the control-plane worker. Use kubectl to get, apply, delete, scale, logs and rollout restart for this cluster.</p>
+          </div>
+          <div class="inline-fields vps-term-head-actions">
+            <span class="badge RUNNING" id="cks-term-live-badge" hidden>Live</span>
+            <button class="primary" id="cks-term-connect" type="button">Connect</button>
+            <button class="danger" id="cks-term-exit" type="button" hidden>Exit</button>
+          </div>
+        </div>
+        <p class="message" id="cks-term-message" role="status" aria-live="polite"></p>
+        <div class="vps-term-workspace has-files" id="cks-term-workspace">
+          <div class="vps-term-main vps-console-pane">
+            <div class="vps-console-pane-label">
+              <span>Shell</span>
+              <div class="cks-term-cmdbar">
+                <button type="button" class="vps-files-toggle" id="cks-files-toggle" title="Show or hide Files" aria-pressed="true" aria-controls="cks-files" aria-label="Toggle Files explorer">
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
+                </button>
+                <details class="cks-term-cmdmenu" id="cks-term-cmdmenu">
+                  <summary id="cks-term-cmdmenu-summary" title="Run a helper command in the live shell">Commands</summary>
+                  <div class="cks-term-cmdmenu-panel" id="cks-term-cmdmenu-panel" role="menu" aria-label="CKS terminal commands"></div>
+                </details>
+                <span class="muted" id="cks-term-pane-note">cks@cluster</span>
+              </div>
+            </div>
+            <div id="cks-term-screen" class="vps-term-screen">
+              <div id="cks-term-xterm" class="vps-term-xterm" role="application" aria-label="CKS cluster terminal"></div>
+            </div>
+          </div>
+          <aside class="vps-files vps-console-pane is-locked" id="cks-files" aria-label="CKS worker filesystem">
+            <div class="vps-console-pane-label">
+              <span>Files</span>
+              <span class="muted" id="cks-files-path" title="/">/</span>
+              <button type="button" class="vps-files-toggle is-panel" id="cks-files-hide" title="Hide Files" aria-label="Hide Files explorer">
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg>
+              </button>
+            </div>
+            <div class="vps-files-lock" id="cks-files-lock" aria-live="polite">
+              <strong>Files unlock after Connect</strong>
+              <p class="muted">Browse, edit, upload and download on the control-plane worker once the shell is live.</p>
+            </div>
+            <div class="vps-files-body" id="cks-files-body">
+              <div class="vps-files-toolbar" role="toolbar" aria-label="File actions">
+                <button class="vps-fe-btn" type="button" id="cks-files-up" title="Up">↑</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-refresh" title="Refresh">↻</button>
+                <span class="vps-fe-sep" aria-hidden="true"></span>
+                <button class="vps-fe-btn" type="button" id="cks-files-mkdir" title="New folder">+Dir</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-mkfile" title="New file">+File</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-upload" title="Upload files">↑ Up</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-upload-folder" title="Upload folder">↑ Dir</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-zip" title="Zip current or selected folder">Zip</button>
+                <input id="cks-files-input" type="file" multiple hidden>
+                <input id="cks-files-folder-input" type="file" webkitdirectory directory multiple hidden>
+              </div>
+              <div class="vps-files-selbar" role="toolbar" aria-label="Selection actions">
+                <button class="vps-fe-btn" type="button" id="cks-files-open" disabled title="Open folder">Open</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-dl" disabled title="Download file">Get</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-edit" disabled title="Edit text file">Edit</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-rename" disabled title="Rename file or folder">Rename</button>
+                <button class="vps-fe-btn" type="button" id="cks-files-move" disabled title="Move to another path">Move</button>
+                <button class="vps-fe-btn danger" type="button" id="cks-files-del" disabled title="Delete">Del</button>
+              </div>
+              <div class="vps-files-drop" id="cks-files-drop">
+                <div class="vps-fe-list" id="cks-files-list" role="listbox" aria-label="Directory listing"></div>
+                <div class="vps-fe-drop-hint" id="cks-files-drop-hint" hidden>Drop files or folders to upload here</div>
+              </div>
+              <div class="message" id="cks-files-message" role="status"></div>
+            </div>
+          </aside>
+        </div>
+        <dialog class="terminal-dialog" id="cks-files-editor-dialog">
+          <div class="section-head">
+            <div><p class="eyebrow">CKS Files</p><h2 id="cks-files-editor-title">Edit file</h2></div>
+            <button class="secondary" id="cks-files-editor-close" type="button">Close</button>
+          </div>
+          <p class="muted">Text files up to 2 MB. Binary files: download instead.</p>
+          <textarea id="cks-files-editor-content" rows="20" style="width:100%;font:12px/1.5 ui-monospace,monospace"></textarea>
+          <div class="inline-fields" style="margin-top:12px">
+            <button class="primary" id="cks-files-editor-save" type="button">Save file</button>
+            <span class="message" id="cks-files-editor-message"></span>
+          </div>
+        </dialog>
+        <p class="muted">Requires a running cluster and clofix-relay (same path as VPS browser Terminal). Lab: <code>kubectl get/apply/delete/logs/scale/rollout</code> manages this cluster. After Connect, Files browses the control-plane worker host.</p>
+      </div>
       <div class="panel settings-section" id="cks-integrate" data-settings-panel aria-labelledby="cks-heading-integrate" hidden>
-        <div class="section-head"><div><h3 id="cks-heading-integrate" tabindex="-1">CloFix attach</h3><p class="muted">Use existing CloFix load balancers, FileVPS, volumes, EFS and S3 as Kubernetes Services, PVCs and Secrets. FileVPS is a companion backend, not a kubelet node.</p></div>
+        <div class="section-head"><div><h3 id="cks-heading-integrate" tabindex="-1">CloFix attach</h3><p class="muted">Use existing CloFix load balancers, FileVPS, volumes, EFS, S3 and Docker Hub / AWS ECR registry accounts as Kubernetes Services, PVCs and imagePullSecrets. FileVPS is a companion backend, not a kubelet node.</p></div>
           <button class="secondary" id="cks-attach" type="button">Attach resource</button>
         </div>
         <div class="table-wrap"><table id="cks-integrate-table"></table></div>
@@ -144,9 +294,15 @@
         <div class="table-wrap"><table id="cks-backup-table"></table></div>
       </div>
       <div class="panel settings-section" id="cks-events" data-settings-panel aria-labelledby="cks-heading-events" hidden>
-        <h3 id="cks-heading-events" tabindex="-1">Events</h3>
+        <div class="section-head"><div><h3 id="cks-heading-events" tabindex="-1">Events</h3><p class="muted">Cluster and Kubernetes events for the active cluster.</p></div>
+          <a class="secondary" href="#cks-jobs" data-settings-link aria-controls="cks-jobs">Open jobs</a>
+        </div>
         <div class="table-wrap"><table id="cks-events-table"></table></div>
-        <h4>Jobs</h4>
+      </div>
+      <div class="panel settings-section" id="cks-jobs" data-settings-panel aria-labelledby="cks-heading-jobs" hidden>
+        <div class="section-head"><div><h3 id="cks-heading-jobs" tabindex="-1">Jobs</h3><p class="muted">CKS provisioning, scale, backup, upgrade and workload jobs.</p></div>
+          <button class="secondary" id="cks-jobs-refresh" type="button">Refresh</button>
+        </div>
         <div class="table-wrap"><table id="cks-jobs-table"></table></div>
       </div>
     </div>
@@ -222,6 +378,7 @@
       <div class="form-field" data-cks-kind="deployment,statefulset,daemonset,service,secret,configmap,pvc,ingress,job,cronjob,hpa,networkpolicy,serviceaccount"><label>Namespace<input id="cks-res-ns" value="default"></label></div>
       <div class="form-field" data-cks-kind="deployment,statefulset,hpa"><label>Replicas / max<input id="cks-res-replicas" type="number" min="1" max="100" value="1"></label></div>
       <div class="form-field" data-cks-kind="deployment,statefulset,daemonset,job,cronjob"><label>Image<input id="cks-res-image" value="nginx:1.27-alpine"></label></div>
+      <div class="form-field" data-cks-kind="deployment,statefulset,daemonset,job,cronjob"><label>Image pull secret<select id="cks-res-pull-secret"><option value="">(default SA / none)</option></select></label></div>
       <div class="form-field" data-cks-kind="deployment,statefulset,daemonset,service,ingress"><label>Port<input id="cks-res-port" type="number" min="1" max="65535" value="80"></label></div>
       <div class="form-field" data-cks-kind="service"><label>Service type<select id="cks-res-type"><option value="ClusterIP">ClusterIP</option><option value="NodePort">NodePort</option><option value="LoadBalancer">LoadBalancer</option></select></label></div>
       <div class="form-field" data-cks-kind="deployment,statefulset,daemonset,service,ingress,hpa,networkpolicy"><label id="cks-res-selector-label">App label<input id="cks-res-selector" placeholder="nginx"></label></div>
@@ -243,13 +400,14 @@
         <option value="volume">Volume</option>
         <option value="efs">EFS</option>
         <option value="s3">S3</option>
+        <option value="registry">Docker Hub / AWS ECR</option>
       </select></label></div>
       <div class="form-field"><label>Resource<select id="cks-attach-id" required></select></label></div>
       <div class="form-field"><label>Kubernetes name<input id="cks-attach-name" pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?"></label></div>
       <div class="form-field"><label>Namespace<input id="cks-attach-ns" value="default"></label></div>
       <div class="form-field"><label>Selector / app label<input id="cks-attach-selector" placeholder="nginx"></label></div>
     </div>
-    <p class="muted">Attaches the selected CloFix object into this cluster. Quota for LB, volume and S3 stays on those products.</p>
+    <p class="muted">Attaches the selected CloFix object into this cluster. Registry attach creates a dockerconfigjson Secret and adds it to the default ServiceAccount imagePullSecrets so private Hub/ECR images can pull. Quota for LB, volume and S3 stays on those products.</p>
     <button class="primary" type="submit">Attach</button>
   </form>
 </dialog>

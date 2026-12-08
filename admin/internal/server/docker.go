@@ -117,12 +117,15 @@ type dockerVolume struct {
 }
 
 type dockerRegistry struct {
-	ID       string `json:"id"`
-	Owner    string `json:"owner"`
-	Name     string `json:"name"`
-	Server   string `json:"server"`
-	Username string `json:"username"`
-	Password string `json:"password,omitempty"` // persisted; never returned by list APIs
+	ID        string `json:"id"`
+	Owner     string `json:"owner"`
+	Name      string `json:"name"`
+	Provider  string `json:"provider,omitempty"` // dockerhub | ecr | custom
+	Server    string `json:"server"`
+	Region    string `json:"region,omitempty"`     // ECR signing region
+	AccountID string `json:"account_id,omitempty"` // AWS account id for ECR
+	Username  string `json:"username"`            // Docker Hub user, or AWS access key id for ECR
+	Password  string `json:"password,omitempty"`  // persisted; never returned by list APIs
 }
 
 // dockerGitCredential stores private Git repo access (GitHub/GitLab/Bitbucket token or password).
@@ -484,7 +487,7 @@ func (s *Server) applyDockerJobResultLocked(j dockerJob, res dock.Result) (redep
 		if tid == "" && j.Op.Container != nil {
 			tid = j.Op.Container.ID
 		}
-		if j.Op.WAFMode == "vps" {
+		if wafHostEdgeMode(j.Op.WAFMode) {
 			s.applyVPSWAFJobResult(j.Action, tid, res.Error, res.State == "SUCCEEDED")
 			break
 		}
@@ -1121,9 +1124,16 @@ func (s *Server) dockerPullImage(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		rr, ok := d.Registries[in.Registry]
 		d.mu.Unlock()
-		if ok && canAccessDocker(r, rr.Owner) {
-			reg = &dock.RegistryAuth{Server: rr.Server, Username: rr.Username, Password: rr.Password}
+		if !ok || !canAccessDocker(r, rr.Owner) {
+			fail(w, 404, "registry account not found")
+			return
 		}
+		resolved, err := s.resolveDockerRegistryAuth(rr)
+		if err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		reg = resolved
 	}
 	j, err := s.queueDockerJob(workerID, accountID(r), "image-pull", dock.Operation{Action: "image-pull", Image: in.Image, Registry: reg})
 	if err != nil {
@@ -1364,9 +1374,16 @@ func (s *Server) dockerCreateApp(w http.ResponseWriter, r *http.Request) {
 			d.mu.Lock()
 			rr, ok := d.Registries[in.RegistryID]
 			d.mu.Unlock()
-			if ok && canAccessDocker(r, rr.Owner) {
-				reg = &dock.RegistryAuth{Server: rr.Server, Username: rr.Username, Password: rr.Password}
+			if !ok || !canAccessDocker(r, rr.Owner) {
+				fail(w, 404, "registry account not found")
+				return
 			}
+			resolved, err := s.resolveDockerRegistryAuth(rr)
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			reg = resolved
 		}
 		gitMode := strings.ToLower(strings.TrimSpace(in.GitMode))
 		if gitMode == "" {
@@ -2088,11 +2105,16 @@ func (s *Server) dockerWAFPortsFromSpec(spec dock.ContainerSpec) ([]dock.PortPub
 	return ports, backendPort, nil
 }
 
-func (s *Server) dockerQueueWAF(workerID, owner, action, targetID string, container *dock.ContainerSpec, ports []dock.PortPublish, backendPort int, policy map[string]bool, pages map[string]string) (dockerJob, error) {
+func (s *Server) dockerQueueWAF(workerID, owner, action, targetID string, container *dock.ContainerSpec, ports []dock.PortPublish, backendPort int, policy map[string]bool, pages map[string]string, engine ...string) (dockerJob, error) {
 	backend := fmt.Sprintf("http://%s:%d", "clofix-"+targetID, backendPort)
+	eng := dock.WAFEngineGlobal
+	if len(engine) > 0 {
+		eng = dock.NormalizeWAFEngine(engine[0])
+	}
 	op := dock.Operation{
 		Action: action, Container: container, WAFTargetID: targetID,
 		WAFBackend: backend, WAFPorts: ports, WAFPolicy: policy, WAFErrorPages: pages,
+		WAFEngine: eng,
 	}
 	return s.queueDockerJob(workerID, owner, action, op)
 }
@@ -2752,70 +2774,130 @@ func (s *Server) dockerListRegistries(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for _, reg := range d.Registries {
 		if canAccessDocker(r, reg.Owner) {
-			items = append(items, map[string]any{"id": reg.ID, "name": reg.Name, "server": reg.Server, "username": reg.Username})
+			items = append(items, map[string]any{
+				"id": reg.ID, "name": reg.Name, "provider": normalizeDockerRegistryProvider(reg.Provider),
+				"server": reg.Server, "region": reg.Region, "account_id": reg.AccountID, "username": reg.Username,
+			})
 		}
 	}
 	writeJSON(w, 200, items)
 }
 
-func (s *Server) dockerCreateRegistry(w http.ResponseWriter, r *http.Request) {
+func (s *Server) parseDockerRegistryInput(w http.ResponseWriter, r *http.Request, requirePassword bool) (dockerRegistry, bool) {
 	var in struct {
-		Name     string `json:"name"`
-		Server   string `json:"server"`
-		Username string `json:"username"`
-		Password string `json:"password"`
+		Name      string `json:"name"`
+		Provider  string `json:"provider"`
+		Server    string `json:"server"`
+		Region    string `json:"region"`
+		AccountID string `json:"account_id"`
+		Username  string `json:"username"`
+		Password  string `json:"password"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in)
 	name := strings.TrimSpace(in.Name)
+	provider := normalizeDockerRegistryProvider(in.Provider)
 	server := strings.TrimSpace(in.Server)
+	region := strings.TrimSpace(in.Region)
+	accountID := strings.TrimSpace(in.AccountID)
 	username := strings.TrimSpace(in.Username)
-	if name == "" || len(name) > 80 || server == "" || len(server) > 255 || len(username) > 128 || len(in.Password) > 512 {
-		fail(w, 400, "name, server, and optional credentials are required")
+	password := in.Password
+	if name == "" || len(name) > 80 || len(username) > 128 || len(password) > 2048 || len(region) > 64 || len(accountID) > 32 {
+		fail(w, 400, "invalid registry account fields")
+		return dockerRegistry{}, false
+	}
+	switch provider {
+	case "dockerhub":
+		if server == "" {
+			server = "https://index.docker.io/v1/"
+		}
+		if username == "" || (requirePassword && password == "") {
+			fail(w, 400, "Docker Hub username and access token are required")
+			return dockerRegistry{}, false
+		}
+	case "ecr":
+		if region == "" || accountID == "" {
+			fail(w, 400, "AWS ECR requires region and account id")
+			return dockerRegistry{}, false
+		}
+		if username == "" || (requirePassword && password == "") {
+			fail(w, 400, "AWS access key id and secret access key are required")
+			return dockerRegistry{}, false
+		}
+		if server == "" {
+			server = ecrRegistryServer(accountID, region)
+		}
+	default:
+		if server == "" || len(server) > 255 {
+			fail(w, 400, "custom registry server is required")
+			return dockerRegistry{}, false
+		}
+	}
+	if len(server) > 255 {
+		fail(w, 400, "registry server is too long")
+		return dockerRegistry{}, false
+	}
+	return dockerRegistry{
+		Name: name, Provider: provider, Server: server, Region: region, AccountID: accountID,
+		Username: username, Password: password,
+	}, true
+}
+
+func (s *Server) dockerCreateRegistry(w http.ResponseWriter, r *http.Request) {
+	parsed, ok := s.parseDockerRegistryInput(w, r, true)
+	if !ok {
 		return
 	}
 	id := dockerRandID("dcr")
-	reg := dockerRegistry{ID: id, Owner: accountID(r), Name: name, Server: server, Username: username, Password: in.Password}
+	reg := parsed
+	reg.ID, reg.Owner = id, accountID(r)
 	d := s.docker
 	d.mu.Lock()
 	d.Registries[id] = reg
 	_ = d.save()
 	d.mu.Unlock()
-	s.audit(r, "docker.registry.create", id, "ok", nil)
-	writeJSON(w, 201, map[string]any{"id": id, "name": name, "server": server, "username": username})
+	s.audit(r, "docker.registry.create", id, "ok", map[string]any{"provider": reg.Provider})
+	writeJSON(w, 201, map[string]any{
+		"id": id, "name": reg.Name, "provider": reg.Provider, "server": reg.Server,
+		"region": reg.Region, "account_id": reg.AccountID, "username": reg.Username,
+	})
 }
 
 func (s *Server) dockerUpdateRegistry(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Name     string `json:"name"`
-		Server   string `json:"server"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&in)
-	name := strings.TrimSpace(in.Name)
-	server := strings.TrimSpace(in.Server)
-	username := strings.TrimSpace(in.Username)
-	if name == "" || len(name) > 80 || server == "" || len(server) > 255 || len(username) > 128 || len(in.Password) > 512 {
-		fail(w, 400, "name, server, and optional credentials are required")
+	parsed, ok := s.parseDockerRegistryInput(w, r, false)
+	if !ok {
 		return
 	}
 	d := s.docker
 	d.mu.Lock()
-	reg, ok := d.Registries[r.PathValue("id")]
-	if !ok || !canAccessDocker(r, reg.Owner) {
+	reg, found := d.Registries[r.PathValue("id")]
+	if !found || !canAccessDocker(r, reg.Owner) {
 		d.mu.Unlock()
 		fail(w, 404, "registry not found")
 		return
 	}
-	reg.Name, reg.Server, reg.Username = name, server, username
-	if in.Password != "" {
-		reg.Password = in.Password
+	reg.Name, reg.Provider, reg.Server = parsed.Name, parsed.Provider, parsed.Server
+	reg.Region, reg.AccountID, reg.Username = parsed.Region, parsed.AccountID, parsed.Username
+	if parsed.Password != "" {
+		reg.Password = parsed.Password
+	}
+	if normalizeDockerRegistryProvider(reg.Provider) == "ecr" && reg.Password == "" {
+		d.mu.Unlock()
+		fail(w, 400, "AWS secret access key is required for this account")
+		return
+	}
+	if normalizeDockerRegistryProvider(reg.Provider) == "dockerhub" && reg.Password == "" {
+		d.mu.Unlock()
+		fail(w, 400, "Docker Hub access token is required for this account")
+		return
 	}
 	d.Registries[reg.ID] = reg
 	_ = d.save()
 	d.mu.Unlock()
-	s.audit(r, "docker.registry.update", reg.ID, "ok", nil)
-	writeJSON(w, 200, map[string]any{"id": reg.ID, "name": reg.Name, "server": reg.Server, "username": reg.Username})
+	s.audit(r, "docker.registry.update", reg.ID, "ok", map[string]any{"provider": reg.Provider})
+	writeJSON(w, 200, map[string]any{
+		"id": reg.ID, "name": reg.Name, "provider": reg.Provider, "server": reg.Server,
+		"region": reg.Region, "account_id": reg.AccountID, "username": reg.Username,
+	})
 }
 
 func (s *Server) dockerDeleteRegistry(w http.ResponseWriter, r *http.Request) {

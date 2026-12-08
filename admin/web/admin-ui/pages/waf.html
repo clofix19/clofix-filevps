@@ -10,12 +10,12 @@
     <div class="settings-content">
       <div class="panel settings-section" id="waf-engines" data-settings-panel aria-labelledby="waf-heading-engines">
         <h2 id="waf-heading-engines" tabindex="-1">Worker WAF engines</h2>
-        <p class="muted">When a worker joins, CloFix pulls the OWASP CRS image and prepares the <code>clofix-waf</code> network. Failures show as error badges until the next retry.</p>
+        <p class="muted">Workers pull OWASP CRS images and advertise engines: <code>global</code>, <code>nginx</code>, <code>apache</code>, <code>wildfly</code>, <code>tomcat</code>. WildFly/Tomcat use the nginx CRS edge in front of those backends. Failures show as error badges until the next retry.</p>
         <div class="table-wrap"><table id="waf-engines-table" data-inline-actions></table></div>
       </div>
       <div class="panel settings-section" id="waf-bindings" data-settings-panel aria-labelledby="waf-heading-bindings" hidden>
         <h2 id="waf-heading-bindings" tabindex="-1">Bindings</h2>
-        <p class="muted">Each binding attaches the ready engine as an edge gateway. Open a binding to see hits, blocks, attacks, and IPs. FileVPS uses the worker gateway in front of guest HTTP (no install inside the VPS).</p>
+        <p class="muted">Each binding attaches the ready engine as an edge gateway for FileVPS, Docker, Quick Apps, or CKS. Open a binding to see hits, blocks, attacks, and IPs.</p>
         <div class="table-wrap"><table id="waf-bindings-table" data-inline-actions></table></div>
       </div>
     </div>
@@ -33,9 +33,20 @@
           <option value="vps">FileVPS</option>
           <option value="docker_app">Docker application</option>
           <option value="docker_container">Docker container</option>
+          <option value="managed_app">Quick Apps</option>
+          <option value="cks">CKS</option>
         </select>
       </div>
       <div class="form-field form-span"><label for="waf-binding-target">Target</label><select id="waf-binding-target" required></select></div>
+      <div class="form-field"><label for="waf-binding-engine">Engine</label>
+        <select id="waf-binding-engine">
+          <option value="global">Global · shared CRS edge</option>
+          <option value="nginx">nginx · owasp/modsecurity-crs:nginx</option>
+          <option value="apache">apache · owasp/modsecurity-crs:apache</option>
+          <option value="wildfly">WildFly · CRS edge</option>
+          <option value="tomcat">Tomcat · CRS edge</option>
+        </select>
+      </div>
       <div class="form-field form-span"><label class="check-row" for="waf-binding-activate"><input id="waf-binding-activate" type="checkbox" checked> Activate immediately</label></div>
     </div>
     <p class="message" id="waf-binding-form-message" role="status" aria-live="polite"></p>

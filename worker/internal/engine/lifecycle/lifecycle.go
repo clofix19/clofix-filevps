@@ -4,6 +4,7 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,10 @@ type Engine struct {
 	fwMu              sync.Mutex
 	hostFW            proto.FirewallSpec
 	vpsFW             map[string]proto.FirewallSpec
+
+	// Per-instance lifecycle lock so Reconcile cannot Start while Restart/Stop
+	// still holds the guest between stop and start.
+	instOpMu sync.Map // id -> *sync.Mutex
 }
 
 func (e *Engine) SetDNSHosts(hosts []proto.DNSHost) {
@@ -163,14 +168,11 @@ func envOr(k, d string) string {
 
 const legacyDefaultGuestInit = "mkdir -p /run/sshd && ssh-keygen -A && exec /usr/sbin/sshd -D -e"
 
-// defaultGuestInit brings up sshd as PID 1. Guest SysV scripts (especially
-// redis-server) can block forever in these namespaces, so application services
-// are started in the background and never delay SSH.
+// defaultGuestInit starts app services in the background. PID 1 is a hold process —
+// no guest sshd. Access is ConnectX (relay → nsenter shell), not public SSH.
 func defaultGuestInit() []string {
-	// redis-server SysV scripts hang in these guests; start redis from conf with
-	// daemonize yes instead. Other services keep a short timeout wrapper.
-	boot := "mkdir -p /run/sshd /run/nginx /run/modsecurity /run/redis /var/log/nginx /var/cache/nginx /var/log/redis; chown www-data:www-data /run/modsecurity 2>/dev/null || true; " +
-		"ssh-keygen -A; " +
+	// /run/lock is required by apache2/sysv helpers (Ubuntu /var/lock -> /run/lock).
+	boot := "mkdir -p /run/lock /run/sshd /run/nginx /run/modsecurity /run/redis /run/mysqld /var/log/nginx /var/cache/nginx /var/log/redis; chmod 1777 /run/lock; chown www-data:www-data /run/modsecurity 2>/dev/null || true; " +
 		"( " +
 		"if [ -f /etc/redis/redis.conf ]; then " +
 		"sed -i 's/^daemonize .*/daemonize yes/' /etc/redis/redis.conf; " +
@@ -181,7 +183,7 @@ func defaultGuestInit() []string {
 		"if [ -x /etc/init.d/$svc ]; then timeout 20 service $svc start || true; fi; done; " +
 		"for f in /etc/init.d/php*-fpm; do [ -x \"$f\" ] && timeout 20 service ${f##*/} start || true; done " +
 		") >/tmp/clofix-boot-services.log 2>&1 & " +
-		"exec /usr/sbin/sshd -D -e"
+		"exec /bin/sleep infinity"
 	return []string{"/bin/sh", "-c", boot}
 }
 
@@ -193,16 +195,12 @@ func guestInitNeedsUpgrade(init []string) bool {
 	if cur == legacyDefaultGuestInit {
 		return true
 	}
-	// Old blocking boot: service starts ran synchronously before exec sshd.
-	if strings.Contains(cur, "exec /usr/sbin/sshd") &&
-		strings.Contains(cur, "service $svc start") &&
-		!strings.Contains(cur, "timeout 20 service") {
+	// Migrate away from guest sshd as PID 1 (ConnectX replaces SSH login).
+	if strings.Contains(cur, "exec /usr/sbin/sshd") {
 		return true
 	}
-	// Older boot still starts redis via SysV (hangs / leaves redis down).
-	if strings.Contains(cur, "exec /usr/sbin/sshd") &&
-		strings.Contains(cur, "redis-server haproxy") &&
-		!strings.Contains(cur, "redis-server /etc/redis/redis.conf") {
+	// Older boots omitted /run/lock; apache2 then fails configtest/start.
+	if !strings.Contains(cur, "/run/lock") {
 		return true
 	}
 	return false
@@ -259,6 +257,20 @@ func (e *Engine) Load() error {
 	return e.CG.Init()
 }
 
+func (e *Engine) instanceOpLock(id string) *sync.Mutex {
+	v, _ := e.instOpMu.LoadOrStore(id, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func transitionalLifecycleState(state string) bool {
+	switch state {
+	case proto.StateStarting, proto.StateStopping, proto.StateRestarting, proto.StateDeleting, proto.StateProvisioning, proto.StatePending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Reconcile aligns reality with persisted desired state after a worker or host restart.
 func (e *Engine) Reconcile() {
 	reclaimOrphanLoops()
@@ -273,19 +285,30 @@ func (e *Engine) Reconcile() {
 		m := e.meta[id]
 		alive := e.CG.Alive(id)
 		want := m.Desired
+		state := m.State
 		e.mu.Unlock()
+		// Desired stays "running" while the guest is briefly dead mid-restart.
+		// Starting here races stopGuest cleanup and causes a second stop/start flicker.
+		if transitionalLifecycleState(state) {
+			continue
+		}
+		op := e.instanceOpLock(id)
+		if !op.TryLock() {
+			continue
+		}
 		switch {
 		case want == "running" && !alive:
 			log.Printf("reconcile: starting %s", id)
-			if err := e.Start(id); err != nil {
+			if err := e.startLocked(id); err != nil {
 				log.Printf("reconcile: start %s: %v", id, err)
 			}
 		case want != "running" && alive:
-			e.Stop(id)
+			_ = e.stopGuestLocked(id, false)
 		case want != "running" && !alive:
 			e.stopS3Mount(id)
 			e.cleanupMounts(id)
 		}
+		op.Unlock()
 	}
 }
 
@@ -477,6 +500,156 @@ func cryptSHA512(password string) (string, error) {
 		return "", errors.New("openssl did not return a SHA-512 crypt hash")
 	}
 	return hash, nil
+}
+
+func cryptSHA512WithSalt(password, salt string) (string, error) {
+	cmd := exec.Command("openssl", "passwd", "-6", "-salt", salt, "-stdin")
+	cmd.Stdin = strings.NewReader(password)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("hash password: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// VerifyRootPassword checks the candidate against the guest /etc/shadow root hash.
+func (e *Engine) VerifyRootPassword(id, password string) error {
+	return e.VerifyGuestPassword(id, "root", password)
+}
+
+// VerifyGuestPassword checks password against a guest /etc/shadow user entry.
+func (e *Engine) VerifyGuestPassword(id, username, password string) error {
+	username = strings.TrimSpace(username)
+	if !validGuestUsername(username) {
+		return errors.New("invalid username")
+	}
+	if len(password) < 1 || len(password) > 128 || strings.ContainsAny(password, "\r\n:") {
+		return errors.New("invalid password")
+	}
+	m, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	if _, _, _, _, err := e.guestPasswdEntry(id, m, username); err != nil {
+		return errors.New("invalid username or password")
+	}
+	hash, err := e.guestShadowHash(id, m, username)
+	if err != nil {
+		return errors.New("invalid username or password")
+	}
+	if hash == "" || hash == "*" || hash == "!" || strings.HasPrefix(hash, "!") {
+		return errors.New("invalid username or password")
+	}
+	if !strings.HasPrefix(hash, "$6$") {
+		return errors.New("unsupported password hash; reset the password on the VPS")
+	}
+	parts := strings.Split(hash, "$")
+	if len(parts) < 4 {
+		return errors.New("corrupt password hash; reset the password on the VPS")
+	}
+	salt := parts[2]
+	got, err := cryptSHA512WithSalt(password, salt)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare([]byte(got), []byte(hash)) != 1 {
+		return errors.New("invalid username or password")
+	}
+	return nil
+}
+
+func validGuestUsername(u string) bool {
+	if u == "" || len(u) > 32 {
+		return false
+	}
+	for _, r := range u {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (e *Engine) guestShadowHash(id string, m *Meta, username string) (string, error) {
+	candidates := []string{
+		filepath.Join(e.merged(id), "etc", "shadow"),
+		filepath.Join(e.upperDir(id), "etc", "shadow"),
+	}
+	var raw []byte
+	for _, src := range candidates {
+		b, err := os.ReadFile(src)
+		if err == nil && len(b) > 0 {
+			raw = b
+			break
+		}
+	}
+	if len(raw) == 0 {
+		return "", errors.New("shadow unavailable")
+	}
+	prefix := username + ":"
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 2 || fields[0] != username {
+			continue
+		}
+		return fields[1], nil
+	}
+	return "", errors.New("user missing in /etc/shadow")
+}
+
+func (e *Engine) guestPasswdEntry(id string, m *Meta, username string) (uid, gid int, home, shell string, err error) {
+	candidates := []string{
+		filepath.Join(e.merged(id), "etc", "passwd"),
+		filepath.Join(e.upperDir(id), "etc", "passwd"),
+	}
+	var raw []byte
+	for _, src := range candidates {
+		b, err := os.ReadFile(src)
+		if err == nil && len(b) > 0 {
+			raw = b
+			break
+		}
+	}
+	if len(raw) == 0 {
+		return 0, 0, "", "", errors.New("passwd unavailable")
+	}
+	prefix := username + ":"
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		fields := strings.Split(line, ":")
+		if len(fields) < 7 || fields[0] != username {
+			continue
+		}
+		uid, err = strconv.Atoi(fields[2])
+		if err != nil {
+			return 0, 0, "", "", errors.New("corrupt passwd uid")
+		}
+		gid, err = strconv.Atoi(fields[3])
+		if err != nil {
+			return 0, 0, "", "", errors.New("corrupt passwd gid")
+		}
+		home = fields[5]
+		shell = fields[6]
+		if home == "" {
+			home = "/"
+		}
+		if shell == "" || shell == "/usr/sbin/nologin" || shell == "/bin/false" {
+			return 0, 0, "", "", errors.New("login shell disabled")
+		}
+		return uid, gid, home, shell, nil
+	}
+	return 0, 0, "", "", errors.New("user missing in /etc/passwd")
+}
+
+func (e *Engine) rootShadowHash(id string, m *Meta) (string, error) {
+	return e.guestShadowHash(id, m, "root")
 }
 
 func (e *Engine) rootShadowBody(id string, m *Meta, hash string) ([]byte, error) {
@@ -828,8 +1001,8 @@ func (e *Engine) configureDNS(m *Meta) error {
 	return os.WriteFile(p, []byte("nameserver 1.1.1.1\nnameserver 8.8.8.8\n"), 0o644)
 }
 
-// ensureGuestSSHD starts sshd inside a running guest when port 22 is not listening.
-// Redis/SysV boot hangs previously prevented exec sshd, leaving DNAT SSH ports dead.
+// ensureGuestSSHD previously auto-started guest sshd. ConnectX replaces SSH login,
+// so this only ensures redis (and other background services) stay up.
 func (e *Engine) ensureGuestSSHD(id string) {
 	m, err := e.get(id)
 	if err != nil || protectionEnabled(m.Spec) {
@@ -837,16 +1010,6 @@ func (e *Engine) ensureGuestSSHD(id string) {
 	}
 	if !e.CG.Alive(id) || m.Pid <= 0 {
 		return
-	}
-	check := "ss -lnt 2>/dev/null | grep -qE '[:.]22[[:space:]]' || netstat -lnt 2>/dev/null | grep -qE '[:.]22[[:space:]]'"
-	if e.guestShell(id, m.Pid, check) == nil {
-		e.ensureGuestRedis(id, m)
-		return
-	}
-	script := "set -eu; mkdir -p /run/sshd; ssh-keygen -A >/dev/null 2>&1 || true; " +
-		"if ! pgrep -x sshd >/dev/null 2>&1; then /usr/sbin/sshd; fi"
-	if err := e.guestShell(id, m.Pid, script); err != nil {
-		log.Printf("instance %s: sshd auto-start failed: %v", id, err)
 	}
 	e.ensureGuestRedis(id, m)
 }
@@ -874,9 +1037,44 @@ func (e *Engine) ensureGuestRedis(id string, m *Meta) {
 	}
 }
 
-// ensureGuestSystemd installs systemd (provides systemctl) if missing.
-// Builtin images bake systemd into the rootfs; this covers older layers and custom images.
-// FileVPS still boots with fx-init as PID 1 - systemctl is for CLI/package compatibility.
+func guestRootHasBin(root string, rels ...string) bool {
+	for _, rel := range rels {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureServiceToolsOnRoot installs systemctl (systemd) and service (sysvinit-utils)
+// into the mounted guest root before boot when missing. Writes land on the overlay
+// upper layer so Protection Mode can still remount the root read-only afterward.
+func (e *Engine) ensureServiceToolsOnRoot(id, root string) {
+	hasCTL := guestRootHasBin(root, "usr/bin/systemctl", "bin/systemctl")
+	hasSvc := guestRootHasBin(root, "usr/sbin/service", "sbin/service")
+	if hasCTL && hasSvc {
+		return
+	}
+	pkgs := make([]string, 0, 2)
+	if !hasCTL {
+		pkgs = append(pkgs, "systemd")
+	}
+	if !hasSvc {
+		pkgs = append(pkgs, "sysvinit-utils")
+	}
+	script := "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y --no-install-recommends " + strings.Join(pkgs, " ")
+	cmd := exec.Command("chroot", root, "/bin/sh", "-c", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		log.Printf("instance %s: bake service/systemctl failed: %v (%s)", id, err, strings.TrimSpace(string(out)))
+		return
+	}
+	log.Printf("instance %s: installed guest service tools: %s", id, strings.Join(pkgs, ", "))
+}
+
+// ensureGuestSystemd installs systemd + sysvinit-utils (systemctl + service) if missing
+// on a live writable guest. Builtin images bake both; this covers older layers and custom images.
+// FileVPS still boots with fx-init as PID 1 - these CLIs are for package/script compatibility.
 func (e *Engine) ensureGuestSystemd(id string) {
 	m, err := e.get(id)
 	if err != nil || protectionEnabled(m.Spec) {
@@ -885,13 +1083,22 @@ func (e *Engine) ensureGuestSystemd(id string) {
 	if !e.CG.Alive(id) || m.Pid <= 0 {
 		return
 	}
-	if e.guestShell(id, m.Pid, "command -v systemctl >/dev/null 2>&1") == nil {
+	needCTL := e.guestShell(id, m.Pid, "command -v systemctl >/dev/null 2>&1") != nil
+	needSvc := e.guestShell(id, m.Pid, "command -v service >/dev/null 2>&1") != nil
+	if !needCTL && !needSvc {
 		return
 	}
+	pkgs := make([]string, 0, 2)
+	if needCTL {
+		pkgs = append(pkgs, "systemd")
+	}
+	if needSvc {
+		pkgs = append(pkgs, "sysvinit-utils")
+	}
 	script := "export DEBIAN_FRONTEND=noninteractive; " +
-		"apt-get update -qq && apt-get install -y --no-install-recommends systemd"
+		"apt-get update -qq && apt-get install -y --no-install-recommends " + strings.Join(pkgs, " ")
 	if err := e.guestShell(id, m.Pid, script); err != nil {
-		log.Printf("instance %s: systemd auto-install failed: %v", id, err)
+		log.Printf("instance %s: service/systemctl auto-install failed: %v", id, err)
 	}
 }
 
@@ -950,6 +1157,13 @@ func (e *Engine) ensureSSHHostKeys(m *Meta) error {
 
 // Start composes the rootfs, creates the cgroup and launches the instance init in new namespaces.
 func (e *Engine) Start(id string) error {
+	op := e.instanceOpLock(id)
+	op.Lock()
+	defer op.Unlock()
+	return e.startLocked(id)
+}
+
+func (e *Engine) startLocked(id string) error {
 	m, err := e.get(id)
 	if err != nil {
 		return err
@@ -964,7 +1178,13 @@ func (e *Engine) Start(id string) error {
 		go e.ensureGuestSSHD(id)
 		return nil
 	}
-	e.setState(m, proto.StateStarting, "")
+	// Keep RESTARTING visible for the whole stop→start cycle (see Restart).
+	e.mu.Lock()
+	restarting := m.State == proto.StateRestarting
+	e.mu.Unlock()
+	if !restarting {
+		e.setState(m, proto.StateStarting, "")
+	}
 	fail := func(err error) error {
 		e.setState(m, proto.StateFailed, err.Error())
 		e.CG.Kill(id)
@@ -987,6 +1207,8 @@ func (e *Engine) Start(id string) error {
 	if err := e.mountRoot(m); err != nil {
 		return fail(err)
 	}
+	// Every VPS gets systemctl + service on the rootfs (baked image or apt into upper).
+	e.ensureServiceToolsOnRoot(id, e.merged(id))
 	if err := image.EnsureStickyTmp(e.merged(id)); err != nil {
 		return fail(err)
 	}
@@ -1182,15 +1404,35 @@ func orDefault(v, d int64) int64 {
 
 // Stop sends SIGTERM to the instance, waits, then kills the whole cgroup and unmounts the rootfs.
 func (e *Engine) Stop(id string) error {
+	op := e.instanceOpLock(id)
+	op.Lock()
+	defer op.Unlock()
+	return e.stopGuestLocked(id, false)
+}
+
+// stopGuest tears down a running guest. When forRestart is true, Desired stays
+// "running" and State stays RESTARTING so the UI does not flicker Stopped/Starting.
+func (e *Engine) stopGuest(id string, forRestart bool) error {
+	op := e.instanceOpLock(id)
+	op.Lock()
+	defer op.Unlock()
+	return e.stopGuestLocked(id, forRestart)
+}
+
+func (e *Engine) stopGuestLocked(id string, forRestart bool) error {
 	m, err := e.get(id)
 	if err != nil {
 		return err
 	}
 	e.stopSSHGateway(id)
 	e.mu.Lock()
-	m.Desired = "stopped"
+	if !forRestart {
+		m.Desired = "stopped"
+	}
 	e.mu.Unlock()
-	e.setState(m, proto.StateStopping, "")
+	if !forRestart {
+		e.setState(m, proto.StateStopping, "")
+	}
 	e.CG.Signal(id, syscall.SIGTERM)
 	for i := 0; i < 100 && e.CG.Alive(id); i++ {
 		time.Sleep(100 * time.Millisecond)
@@ -1208,9 +1450,11 @@ func (e *Engine) Stop(id string) error {
 	e.mu.Lock()
 	m.Pid = 0
 	e.mu.Unlock()
-	e.setState(m, proto.StateStopped, "")
+	if !forRestart {
+		e.setState(m, proto.StateStopped, "")
+	}
 	if e.VRE != nil && e.VRE.Active() {
-		if e.VRE.Config().KeepSeatWhenStopped {
+		if forRestart || e.VRE.Config().KeepSeatWhenStopped {
 			e.VRE.Pool().SetStopped(id, true)
 		} else {
 			e.VRE.ReleaseSeat(id)
@@ -1287,6 +1531,12 @@ func (e *Engine) Apply(op proto.Operation) error {
 			}
 		}
 		return e.setRootPassword(op.InstanceID, op.RootPassword)
+	case proto.ActionVerifyRootPassword:
+		user := strings.TrimSpace(op.Username)
+		if user == "" {
+			user = "root"
+		}
+		return e.VerifyGuestPassword(op.InstanceID, user, op.RootPassword)
 	case proto.ActionUpdatePasswordAuth:
 		if op.Spec == nil {
 			return errors.New("password auth update requires instance spec")
@@ -1359,6 +1609,20 @@ func (e *Engine) Apply(op proto.Operation) error {
 			return errors.New("ssh secure update requires ssh_secure_access")
 		}
 		return e.UpdateSSHSecure(op.InstanceID, *op.Spec.SSHSecureAccess)
+	case proto.ActionConnectXAttach:
+		user := strings.TrimSpace(op.ConnectXUsername)
+		if user == "" {
+			user = strings.TrimSpace(op.Username)
+		}
+		if user == "" {
+			user = "root"
+		}
+		go func(id, relayURL, relaySSH, hostKey, relaySID, username string) {
+			if err := e.ConnectXAttach(id, relayURL, relaySSH, hostKey, relaySID, username); err != nil {
+				log.Printf("connectx attach %s: %v", id, err)
+			}
+		}(op.InstanceID, op.ConnectXRelayURL, op.ConnectXRelaySSH, op.ConnectXHostKey, op.ConnectXRelaySID, user)
+		return nil
 	case proto.ActionRevokeSSHSession:
 		return e.RevokeSSHSession(op.InstanceID, op.SSHSessionID)
 	case proto.ActionStateGuardInit, proto.ActionStateGuardCapture, proto.ActionStateGuardActivate, proto.ActionStateGuardVerify, proto.ActionStateGuardHeal:
@@ -1668,17 +1932,23 @@ func validStorageGuestPath(p string) bool {
 
 // Restart stops the existing guest and starts it again, preserving its disk and settings.
 func (e *Engine) Restart(id string) error {
+	op := e.instanceOpLock(id)
+	op.Lock()
+	defer op.Unlock()
 	m, err := e.get(id)
 	if err != nil {
 		return err
 	}
+	e.mu.Lock()
+	m.Desired = "running"
+	e.mu.Unlock()
 	e.setState(m, proto.StateRestarting, "")
 	if e.CG.Alive(id) {
-		if err := e.Stop(id); err != nil {
+		if err := e.stopGuestLocked(id, true); err != nil {
 			return fmt.Errorf("stop guest for restart: %w", err)
 		}
 	}
-	return e.Start(id)
+	return e.startLocked(id)
 }
 
 // UpdateProtection applies a protection change by restarting a running guest,
@@ -1792,7 +2062,10 @@ func (e *Engine) Statuses() []proto.InstanceStatus {
 	now := time.Now()
 	for _, m := range e.meta {
 		st := m.State
-		if st == proto.StateRunning && !e.CG.Alive(m.ID) {
+		// Do not demote RUNNING→STOPPED while Desired is still running: a brief
+		// cgroup Alive false during restart/start otherwise flickers the UI
+		// through Stopped before the next heartbeat.
+		if st == proto.StateRunning && !e.CG.Alive(m.ID) && m.Desired != "running" {
 			st = proto.StateStopped
 		}
 		var cpuPercent float64
@@ -1950,6 +2223,15 @@ func (e *Engine) InstallService(id, serviceID string) error {
 			setInstallState(m, serviceID, "FAILED")
 			e.mu.Unlock()
 			return fmt.Errorf("OWASP CRS WAF configuration failed: %w", err)
+		}
+	}
+	// Bring dependent daemons up immediately (runtime dirs, apache/php modules, start units).
+	if activate := serviceCatalogActivateScript(serviceID); activate != "" {
+		if err = e.guestShell(id, m.Pid, activate); err != nil {
+			e.mu.Lock()
+			setInstallState(m, serviceID, "FAILED")
+			e.mu.Unlock()
+			return fmt.Errorf("%s installed but failed to start: %w", serviceID, err)
 		}
 	}
 	e.mu.Lock()
@@ -2416,6 +2698,8 @@ var excludedSystemServices = map[string]bool{
 	"cloud-final": true, "cloud-init": true, "console-getty": true, "cron": true,
 	"dbus": true, "getty": true, "networking": true, "polkit": true, "rc-local": true,
 	"e2scrub_reap": true, "e2scrub_all": true, "fstrim": true, "logrotate": true, "man-db": true,
+	// rsync ships an rc link but daemon mode is off by default (RSYNC_ENABLE=false).
+	"rsync": true, "apache-htcacheclean": true,
 	"motd-news": true, "rescue": true, "serial-getty": true, "ssh": true, "sshd": true, "systemd-ask-password-console": true,
 	"systemd-fsck": true, "systemd-logind": true, "systemd-networkd": true,
 	"systemd-resolved": true, "systemd-timesyncd": true, "systemd-udevd": true,

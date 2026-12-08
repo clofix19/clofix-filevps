@@ -1,6 +1,8 @@
 package sshsecure
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -29,8 +31,10 @@ type Service struct {
 	Repo   Repository
 	Policy Policy
 
-	rateMu sync.Mutex
-	hits   map[string][]time.Time
+	rateMu   sync.Mutex
+	hits     map[string][]time.Time
+	auditMu  sync.Mutex
+	lastHash string
 }
 
 func NewService(repo Repository) *Service {
@@ -132,6 +136,11 @@ func (s *Service) CreateChallenge(accountID, instanceID, workerID, username, sou
 // GenerateOTP issues a single-use OTP for a pending challenge (dashboard only).
 // Returns plaintext OTP once; only the keyed hash is stored.
 func (s *Service) GenerateOTP(challengeID, actorID, accountID, instanceID string) (code string, c Challenge, err error) {
+	return s.GenerateOTPWithPolicy(challengeID, actorID, accountID, instanceID, 0, 0)
+}
+
+// GenerateOTPWithPolicy applies ConnectX Zero Trust OTP expiry / attempt limits (0 = defaults).
+func (s *Service) GenerateOTPWithPolicy(challengeID, actorID, accountID, instanceID string, otpMinutes, maxAttempts int) (code string, c Challenge, err error) {
 	_ = s.Repo.ExpireStale(time.Now().UTC())
 	bucket := "otpgen:" + actorID + ":" + instanceID
 	if s.rateLimited(bucket, 10, time.Minute) {
@@ -153,12 +162,31 @@ func (s *Service) GenerateOTP(challengeID, actorID, accountID, instanceID string
 	if chal.Status != StatusPending && chal.Status != StatusOTPReady {
 		return "", Challenge{}, ErrConflict
 	}
-	code, hash, err := GenerateOTP()
+	digits := OTPDigits
+	otpTTL := s.policy().OTPTTL
+	if strings.EqualFold(chal.AuthMethod, "connectx") {
+		digits = 8
+		otpTTL = 5 * time.Minute
+		switch otpMinutes {
+		case 2, 5, 10:
+			otpTTL = time.Duration(otpMinutes) * time.Minute
+		}
+		wantAttempts := 5
+		if maxAttempts == 3 || maxAttempts == 5 {
+			wantAttempts = maxAttempts
+		} else if chal.MaxAttempts == 3 || chal.MaxAttempts == 5 {
+			wantAttempts = chal.MaxAttempts
+		}
+		if chal.MaxAttempts != wantAttempts {
+			chal.MaxAttempts = wantAttempts
+			_ = s.Repo.SaveChallenge(chal)
+		}
+	}
+	code, hash, err := GenerateOTPDigits(digits)
 	if err != nil {
 		return "", Challenge{}, err
 	}
-	p := s.policy()
-	otpExp := now.Add(p.OTPTTL)
+	otpExp := now.Add(otpTTL)
 	chal, err = s.Repo.AttachOTP(challengeID, hash, actorID, otpExp, now)
 	if err != nil {
 		return "", Challenge{}, err
@@ -269,6 +297,65 @@ func (s *Service) RevokeSession(sessionID, actor, reason string) (Session, error
 	return sess, nil
 }
 
+// ApplyIdle sets the idle logout window (5/10/15/30 minutes).
+func (s *Service) ApplyIdle(sessionID string, idleMinutes int) (Session, error) {
+	return s.ApplySessionWindows(sessionID, idleMinutes, 0)
+}
+
+// ApplySessionWindows sets idle TTL and optional hard max duration (minutes; 0 = SessionTTL ceiling only).
+func (s *Service) ApplySessionWindows(sessionID string, idleMinutes, maxDurationMinutes int) (Session, error) {
+	now := time.Now().UTC()
+	sess, err := s.Repo.GetSession(sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if sess.Status != StatusActive {
+		return Session{}, ErrConflict
+	}
+	switch idleMinutes {
+	case 5, 10, 15, 30:
+	default:
+		idleMinutes = 15
+	}
+	sess.AccessMinutes = idleMinutes // stores idle minutes for TouchSession
+	idle := time.Duration(idleMinutes) * time.Minute
+	sess.IdleExpiresAt = now.Add(idle)
+	sess.LastSeenAt = now
+	if maxDurationMinutes > 0 {
+		sess.ExpiresAt = now.Add(time.Duration(maxDurationMinutes) * time.Minute)
+	} else if sess.ExpiresAt.Before(now) || sess.ExpiresAt.Before(sess.IdleExpiresAt) {
+		sess.ExpiresAt = now.Add(s.policy().SessionTTL)
+	}
+	if err := s.Repo.SaveSession(sess); err != nil {
+		return Session{}, err
+	}
+	_ = s.audit(sess.AccountID, sess.InstanceID, sess.ChallengeID, sess.ID, "system", "ssh.session.idle", "ok", sess.SourceIP, map[string]any{
+		"idle_minutes": idleMinutes, "max_duration_minutes": maxDurationMinutes, "idle_expires_at": sess.IdleExpiresAt,
+	})
+	return sess, nil
+}
+
+// ApplyJIT is retained for older callers; maps to ApplyIdle.
+func (s *Service) ApplyJIT(sessionID string, accessMinutes int) (Session, error) {
+	return s.ApplyIdle(sessionID, accessMinutes)
+}
+
+// BindRelaySession records the live relay tunnel id for emergency kill.
+func (s *Service) BindRelaySession(sessionID, relaySessionID string) (Session, error) {
+	sess, err := s.Repo.GetSession(sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	if sess.Status != StatusActive {
+		return Session{}, ErrConflict
+	}
+	sess.RelaySessionID = strings.TrimSpace(relaySessionID)
+	if err := s.Repo.SaveSession(sess); err != nil {
+		return Session{}, err
+	}
+	return sess, nil
+}
+
 // TouchSession extends idle timeout for an active session.
 func (s *Service) TouchSession(sessionID string) error {
 	now := time.Now().UTC()
@@ -283,7 +370,11 @@ func (s *Service) TouchSession(sessionID string) error {
 		_, _ = s.Repo.RevokeSession(sessionID, "expired", now)
 		return ErrExpired
 	}
-	return s.Repo.TouchSession(sessionID, now, now.Add(s.policy().IdleTTL))
+	idle := s.policy().IdleTTL
+	if sess.AccessMinutes > 0 {
+		idle = time.Duration(sess.AccessMinutes) * time.Minute
+	}
+	return s.Repo.TouchSession(sessionID, now, now.Add(idle))
 }
 
 // GetSession returns a session after expire sweep.
@@ -313,6 +404,8 @@ type StatusBundle struct {
 	IdleTTLSeconds       int               `json:"idle_ttl_seconds"`
 	HistoryRetentionDays int               `json:"history_retention_days"`
 	HistoryPageSize      int               `json:"history_page_size"`
+	// ConnectXPairing is filled by the HTTP layer (every CF-… key for this VPS).
+	ConnectXPairing      any               `json:"connectx_pairing,omitempty"`
 }
 
 // HistoryPage is a paginated slice of access events (last retention window).
@@ -468,17 +561,49 @@ func (s *Service) ListHistory(instanceID string, page, limit int) (HistoryPage, 
 	}, nil
 }
 
+// RecordCommandAudit stores a ConnectX shell command audit event (from relay stream).
+func (s *Service) RecordCommandAudit(accountID, instanceID, sessionID, result string, detail map[string]any) error {
+	return s.audit(accountID, instanceID, "", sessionID, "connectx-relay", "connectx.command", result, "", detail)
+}
+
 func (s *Service) audit(accountID, instanceID, challengeID, sessionID, actor, action, result, sourceIP string, detail map[string]any) error {
 	raw := ""
 	if detail != nil {
-		b, _ := json.Marshal(detail)
+		safe := redactAuditDetail(detail)
+		b, _ := json.Marshal(safe)
 		raw = string(b)
 	}
+	at := time.Now().UTC()
+	s.auditMu.Lock()
+	prev := s.lastHash
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		prev, at.Format(time.RFC3339Nano), accountID, instanceID, challengeID, sessionID, actor, action, result, sourceIP, raw,
+	}, "|")))
+	hash := hex.EncodeToString(sum[:])
+	s.lastHash = hash
+	s.auditMu.Unlock()
 	return s.Repo.AddEvent(AccessEvent{
-		At: time.Now().UTC(), AccountID: accountID, InstanceID: instanceID,
+		At: at, AccountID: accountID, InstanceID: instanceID,
 		ChallengeID: challengeID, SessionID: sessionID, Actor: actor, Action: action,
 		Result: result, SourceIP: sourceIP, Detail: raw,
+		PrevHash: prev, EventHash: hash,
 	})
+}
+
+func redactAuditDetail(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		lk := strings.ToLower(k)
+		if strings.Contains(lk, "password") || strings.Contains(lk, "otp") || strings.Contains(lk, "token") || strings.Contains(lk, "secret") {
+			out[k] = "[redacted]"
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func normalizeUser(u string) string {

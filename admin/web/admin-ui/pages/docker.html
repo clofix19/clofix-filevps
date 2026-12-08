@@ -11,7 +11,8 @@
       <a href="#docker-apps" data-settings-link aria-controls="docker-apps"><span class="settings-nav-icon" aria-hidden="true">▦</span><span class="settings-nav-text"><strong>Applications</strong><span>Deployments</span></span></a>
       <a href="#docker-quick" data-settings-link aria-controls="docker-quick"><span class="settings-nav-icon" aria-hidden="true">◇</span><span class="settings-nav-text"><strong>Quick Apps</strong><span>Templates</span></span></a>
       <a href="#docker-compose" data-settings-link aria-controls="docker-compose"><span class="settings-nav-icon" aria-hidden="true">☰</span><span class="settings-nav-text"><strong>Compose</strong><span>Multi-service</span></span></a>
-      <a href="#docker-images" data-settings-link aria-controls="docker-images"><span class="settings-nav-icon" aria-hidden="true">▤</span><span class="settings-nav-text"><strong>Images &amp; Registry</strong><span>Pull &amp; credentials</span></span></a>
+      <a href="#docker-images" data-settings-link aria-controls="docker-images"><span class="settings-nav-icon" aria-hidden="true">▤</span><span class="settings-nav-text"><strong>Images</strong><span>Pull &amp; inventory</span></span></a>
+      <a href="#docker-registries" data-settings-link aria-controls="docker-registries"><span class="settings-nav-icon" aria-hidden="true">◇</span><span class="settings-nav-text"><strong>Registry accounts</strong><span>Docker Hub &amp; AWS ECR</span></span></a>
       <a href="#docker-networks" data-settings-link aria-controls="docker-networks"><span class="settings-nav-icon" aria-hidden="true">⇄</span><span class="settings-nav-text"><strong>Networks</strong><span>Bridge &amp; internal</span></span></a>
       <a href="#docker-volumes" data-settings-link aria-controls="docker-volumes"><span class="settings-nav-icon" aria-hidden="true">◫</span><span class="settings-nav-text"><strong>Volumes</strong><span>Persistent data</span></span></a>
       <a href="#docker-deployments" data-settings-link aria-controls="docker-deployments"><span class="settings-nav-icon" aria-hidden="true">▶</span><span class="settings-nav-text"><strong>Deployments</strong><span>Job history</span></span></a>
@@ -74,13 +75,21 @@
         <div class="table-wrap"><table id="docker-compose-table" data-inline-actions></table></div>
       </div>
       <div class="panel settings-section" id="docker-images" data-settings-panel aria-labelledby="docker-heading-images" hidden>
-        <div class="section-head"><div><h3 id="docker-heading-images" tabindex="-1">Images</h3><p class="muted">Worker-reported inventory, private registries, and Git registrations for private repos.</p></div><div class="inline-fields"><button class="secondary" id="docker-image-pull" type="button">Pull image</button><button class="secondary" id="docker-image-prune" type="button">Prune unused</button><button class="secondary" id="docker-registry-add" type="button">Connect registry</button><button class="secondary" id="docker-git-add" type="button">Git registration</button></div></div>
+        <div class="section-head"><div><h3 id="docker-heading-images" tabindex="-1">Images</h3><p class="muted">Worker-reported inventory. Use a saved registry account to pull private images from Docker Hub or AWS ECR.</p></div><div class="inline-fields"><button class="secondary" id="docker-image-pull" type="button">Pull image</button><button class="secondary" id="docker-image-prune" type="button">Prune unused</button><button class="secondary" id="docker-git-add" type="button">Git registration</button></div></div>
         <div class="table-wrap"><table id="docker-images-table" data-inline-actions></table></div>
-        <h4>Registries</h4>
-        <div class="table-wrap"><table id="docker-registries-table" data-inline-actions></table></div>
         <h4>Git registrations</h4>
         <p class="muted">Saved private Git access (token/password). Select one when deploying Method = Git repository.</p>
         <div class="table-wrap"><table id="docker-git-table" data-inline-actions></table></div>
+      </div>
+      <div class="panel settings-section" id="docker-registries" data-settings-panel aria-labelledby="docker-heading-registries" hidden>
+        <div class="section-head"><div><h3 id="docker-heading-registries" tabindex="-1">Registry accounts</h3><p class="muted">Add Docker Hub or AWS ECR credentials once, then select them when pulling images or deploying private base images.</p></div>
+          <div class="inline-fields">
+            <button class="primary" id="docker-registry-hub" type="button">＋ Docker Hub</button>
+            <button class="secondary" id="docker-registry-ecr" type="button">＋ AWS ECR</button>
+            <button class="secondary" id="docker-registry-add" type="button">Custom registry</button>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="docker-registries-table" data-inline-actions></table></div>
       </div>
       <div class="panel settings-section" id="docker-networks" data-settings-panel aria-labelledby="docker-heading-networks" hidden>
         <div class="section-head"><div><h3 id="docker-heading-networks" tabindex="-1">Networks</h3><p class="muted">Bridge and internal networks for containers.</p></div><button class="secondary" id="docker-network-new" type="button">Create network</button></div>
@@ -190,16 +199,20 @@
 
 <dialog class="terminal-dialog form-dialog" id="docker-registry-dialog" aria-labelledby="docker-registry-title">
   <form id="docker-registry-form">
-    <div class="section-head"><div><p class="eyebrow">Registry connect</p><h2 id="docker-registry-title">Connect registry</h2></div><button class="secondary" type="button" id="docker-registry-close">Close</button></div>
+    <div class="section-head"><div><p class="eyebrow">Registry account</p><h2 id="docker-registry-title">Add registry account</h2></div><button class="secondary" type="button" id="docker-registry-close">Close</button></div>
     <input type="hidden" id="docker-registry-id" value="">
     <div class="form-grid">
-      <div class="form-field"><label for="docker-registry-name">Name</label><input id="docker-registry-name" required maxlength="80" placeholder="Docker Hub"></div>
-      <div class="form-field form-span"><label for="docker-registry-server">Server</label><input id="docker-registry-server" required maxlength="255" placeholder="https://index.docker.io/v1/"></div>
-      <div class="form-field"><label for="docker-registry-username">Username</label><input id="docker-registry-username" maxlength="128" autocomplete="username"></div>
-      <div class="form-field"><label for="docker-registry-password">Password / token</label><input id="docker-registry-password" type="password" maxlength="512" autocomplete="current-password" placeholder="Leave blank to keep existing"></div>
+      <div class="form-field"><label for="docker-registry-provider">Provider</label><select id="docker-registry-provider"><option value="dockerhub">Docker Hub</option><option value="ecr">AWS ECR</option><option value="custom">Custom registry</option></select></div>
+      <div class="form-field"><label for="docker-registry-name">Account name</label><input id="docker-registry-name" required maxlength="80" placeholder="prod-hub"></div>
+      <div class="form-field form-span" data-reg-provider="custom"><label for="docker-registry-server">Server</label><input id="docker-registry-server" maxlength="255" placeholder="https://registry.example.com"></div>
+      <div class="form-field" data-reg-provider="ecr"><label for="docker-registry-region">AWS region</label><input id="docker-registry-region" maxlength="64" placeholder="us-east-1"></div>
+      <div class="form-field" data-reg-provider="ecr"><label for="docker-registry-account">AWS account ID</label><input id="docker-registry-account" maxlength="32" placeholder="123456789012" inputmode="numeric"></div>
+      <div class="form-field"><label for="docker-registry-username" id="docker-registry-username-label">Username</label><input id="docker-registry-username" maxlength="128" autocomplete="username"></div>
+      <div class="form-field"><label for="docker-registry-password" id="docker-registry-password-label">Password / token</label><input id="docker-registry-password" type="password" maxlength="2048" autocomplete="current-password" placeholder="Leave blank to keep existing"></div>
     </div>
+    <p class="muted" id="docker-registry-hint">Docker Hub: use your Hub username and a personal access token. AWS ECR: store IAM access key + secret; CloFix exchanges a login password at pull time.</p>
     <p id="docker-registry-error" class="error" role="alert"></p>
-    <button class="primary" type="submit" id="docker-registry-submit">Save registry</button>
+    <button class="primary" type="submit" id="docker-registry-submit">Save account</button>
   </form>
 </dialog>
 

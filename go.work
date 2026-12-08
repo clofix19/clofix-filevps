@@ -5,4 +5,5 @@ use (
 	./admin
 	./license-server
 	./worker
+	./connectx
 )

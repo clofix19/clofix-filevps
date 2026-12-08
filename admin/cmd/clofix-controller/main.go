@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	cxadmin "github.com/clofix/filevps/admin/internal/connectx"
 	"github.com/clofix/filevps/admin/internal/pki"
 	"github.com/clofix/filevps/admin/internal/server"
 	"github.com/clofix/filevps/admin/internal/sshsecure"
@@ -50,6 +51,7 @@ func main() {
 	st := newStore()
 	srv := server.New(st, ca, "", env("CLOFIX_UI_DIR", "web/admin-ui"))
 	srv.ConfigureSSHSecure(sshsecure.NewRepositoryFromDB(sshSecureDB()))
+	srv.ConfigureConnectX(cxadmin.NewRepositoryFromDB(sshSecureDB()))
 	srv.ConfigureStateGuard(stateguard.NewRepositoryFromDB(sshSecureDB()))
 	if err := srv.EnsureBootstrapAdmin(); err != nil {
 		log.Fatal(err)

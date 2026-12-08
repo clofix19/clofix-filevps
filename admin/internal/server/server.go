@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	cxadmin "github.com/clofix/filevps/admin/internal/connectx"
 	databaseState "github.com/clofix/filevps/admin/internal/database"
 	kubernetesState "github.com/clofix/filevps/admin/internal/kubernetes"
 	"github.com/clofix/filevps/admin/internal/objectstore"
@@ -88,9 +89,20 @@ type Server struct {
 	vre             *vreStore
 	mfaMu           sync.Mutex
 	mfaPending      map[string]mfaChallenge
+	// lifecyclePending holds optimistic start/stop/restart until the worker
+	// acknowledges the transition (avoids stale RUNNING heartbeats flickering UI).
+	lifecycleMu      sync.Mutex
+	lifecyclePending map[string]lifecycleWait
 	SSHSecure        *sshsecure.Service
+	ConnectX         *cxadmin.Service
 	StateGuard       *stateguard.Service
 	stateGuardSigner stateguard.Signer
+}
+
+type lifecycleWait struct {
+	Want  string // RESTARTING | STOPPING | STARTING
+	Acked bool
+	At    time.Time
 }
 
 type volumeFileWaiter struct {
@@ -103,7 +115,7 @@ func New(s store.Store, ca *pki.CA, adminToken, uiDir string) *Server {
 	if dataDir == "" {
 		dataDir = "/var/lib/clofix-controller"
 	}
-	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir), vre: loadVRE(dataDir)}
+	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir), vre: loadVRE(dataDir), lifecyclePending: map[string]lifecycleWait{}}
 	server.initDatabases(dataDir)
 	server.initKubernetes(dataDir)
 	server.initDocker(dataDir)
@@ -159,6 +171,7 @@ func (s *Server) AdminHandler() http.Handler {
 	s.vpcRoutes(mux)
 	s.sshKeyRoutes(mux)
 	s.sshSecureRoutes(mux)
+	s.connectXRoutes(mux)
 	s.stateGuardRoutes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /api/ca.pem", func(w http.ResponseWriter, r *http.Request) {
@@ -2412,7 +2425,7 @@ type createReq struct {
 	RootPassword string             `json:"root_password,omitempty"`
 	GeneratePEM  bool               `json:"generate_pem,omitempty"`
 	SSHKeyID     string             `json:"ssh_key_id,omitempty"`
-	AuthMethod   string             `json:"auth_method,omitempty"` // key | pam | both
+	AuthMethod   string             `json:"auth_method,omitempty"` // key | pam | both | none (ConnectX-only)
 }
 
 const (
@@ -2732,42 +2745,48 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 	}
 	auth := strings.ToLower(strings.TrimSpace(in.AuthMethod))
 	if auth == "" {
-		auth = "key"
+		auth = "none"
 	}
-	if auth != "key" && auth != "pam" && auth != "both" {
-		fail(w, 400, "auth_method must be key, pam, or both")
+	if auth != "key" && auth != "pam" && auth != "both" && auth != "none" {
+		fail(w, 400, "auth_method must be key, pam, both, or none")
 		return
 	}
 	generatedPEM := ""
-	if in.SSHKeyID != "" {
-		saved, ok := s.lookupSSHKeyFor(r, in.SSHKeyID)
-		if !ok {
-			fail(w, 400, "selected PEM key was not found")
+	if auth != "none" {
+		if in.SSHKeyID != "" {
+			saved, ok := s.lookupSSHKeyFor(r, in.SSHKeyID)
+			if !ok {
+				fail(w, 400, "selected PEM key was not found")
+				return
+			}
+			sp.SSHAuthorizedKey = saved.PublicKey
+		}
+		if in.GeneratePEM {
+			pub, priv, err := generateEd25519PEM("clofix-" + time.Now().Format("20060102"))
+			if err != nil {
+				fail(w, 500, "could not generate PEM key")
+				return
+			}
+			sp.SSHAuthorizedKey, generatedPEM = pub, priv
+		}
+		if auth == "pam" || auth == "both" {
+			if !validRootPassword(in.RootPassword) {
+				fail(w, 400, "PAM auth requires an 8–128 character root password without line breaks or colons")
+				return
+			}
+			sp.PasswordAuth = true
+		}
+		if auth != "pam" && !validSSHPublicKey(sp.SSHAuthorizedKey) {
+			fail(w, 400, "a valid single-line SSH public key is required")
 			return
 		}
-		sp.SSHAuthorizedKey = saved.PublicKey
-	}
-	if in.GeneratePEM {
-		pub, priv, err := generateEd25519PEM("clofix-" + time.Now().Format("20060102"))
-		if err != nil {
-			fail(w, 500, "could not generate PEM key")
-			return
+		if auth == "pam" && !validSSHPublicKey(sp.SSHAuthorizedKey) {
+			sp.SSHAuthorizedKey = ""
 		}
-		sp.SSHAuthorizedKey, generatedPEM = pub, priv
-	}
-	if auth == "pam" || auth == "both" {
-		if !validRootPassword(in.RootPassword) {
-			fail(w, 400, "PAM auth requires an 8–128 character root password without line breaks or colons")
-			return
-		}
-		sp.PasswordAuth = true
-	}
-	if auth != "pam" && !validSSHPublicKey(sp.SSHAuthorizedKey) {
-		fail(w, 400, "a valid single-line SSH public key is required")
-		return
-	}
-	if auth == "pam" && !validSSHPublicKey(sp.SSHAuthorizedKey) {
+	} else {
 		sp.SSHAuthorizedKey = ""
+		sp.PasswordAuth = false
+		in.GeneratePEM = false
 	}
 	if sp.SwapMB == nil {
 		swapMB := proto.DefaultSwapMB
@@ -2885,9 +2904,13 @@ func (s *Server) instanceOp(action string) http.HandlerFunc {
 			fail(w, http.StatusInternalServerError, "could not update VPS status")
 			return
 		}
+		if action == proto.ActionStart || action == proto.ActionStop || action == proto.ActionRestart {
+			s.noteLifecyclePending(id, inst.State)
+		}
 		if err := s.Store.QueueOp(inst.WorkerID, proto.Operation{ID: id + "/" + action + "/" + randHex(4), Action: action, InstanceID: id}); err != nil {
 			inst.State = previousState
 			_ = s.Store.SaveInstance(inst)
+			s.clearLifecyclePending(id)
 			fail(w, http.StatusInternalServerError, "could not queue VPS action")
 			return
 		}
@@ -3177,6 +3200,99 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, proto.EnrollResponse{WorkerID: id, CertPEM: string(cert), CAPEM: string(s.CA.CertPEM), S3MasterAddress: s.S3MasterAddress, InstallationID: installID})
 }
 
+func (s *Server) noteLifecyclePending(id, want string) {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.lifecyclePending == nil {
+		s.lifecyclePending = map[string]lifecycleWait{}
+	}
+	s.lifecyclePending[id] = lifecycleWait{Want: want, At: time.Now()}
+}
+
+func (s *Server) clearLifecyclePending(id string) {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	delete(s.lifecyclePending, id)
+}
+
+// applyLifecycleHeartbeat keeps optimistic start/stop/restart visible until the
+// worker has acknowledged the transition, so a stale pre-op RUNNING heartbeat
+// cannot flash Running mid-restart.
+func (s *Server) applyLifecycleHeartbeat(id, controllerState, workerState, workerErr string) (string, string) {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	wait, pending := s.lifecyclePending[id]
+	if !pending {
+		// Legacy path: controller already RESTARTING from store (e.g. after admin restart).
+		if controllerState == proto.StateRestarting &&
+			workerState != proto.StateRunning && workerState != proto.StateFailed {
+			return proto.StateRestarting, ""
+		}
+		return workerState, workerErr
+	}
+	ackTransition := workerState == wait.Want ||
+		(wait.Want == proto.StateRestarting && (workerState == proto.StateStopping || workerState == proto.StateStopped || workerState == proto.StateStarting || workerState == proto.StateRestarting)) ||
+		(wait.Want == proto.StateStopping && (workerState == proto.StateStopping || workerState == proto.StateStopped)) ||
+		(wait.Want == proto.StateStarting && (workerState == proto.StateStarting || workerState == proto.StateRunning))
+	if ackTransition && workerState != proto.StateRunning {
+		wait.Acked = true
+		s.lifecyclePending[id] = wait
+	}
+	// Heartbeats can skip transitional states when restart finishes quickly; after
+	// a short suppress window, trust terminal worker states even without Ack.
+	staleWindow := 4 * time.Second
+	switch wait.Want {
+	case proto.StateRestarting:
+		if workerState == proto.StateFailed {
+			delete(s.lifecyclePending, id)
+			return proto.StateFailed, workerErr
+		}
+		if workerState == proto.StateRunning {
+			if wait.Acked || time.Since(wait.At) >= staleWindow {
+				delete(s.lifecyclePending, id)
+				return proto.StateRunning, workerErr
+			}
+			// Stale heartbeat from before the worker processed restart.
+			return proto.StateRestarting, ""
+		}
+		return proto.StateRestarting, ""
+	case proto.StateStopping:
+		if workerState == proto.StateFailed {
+			delete(s.lifecyclePending, id)
+			return proto.StateFailed, workerErr
+		}
+		if workerState == proto.StateStopped {
+			delete(s.lifecyclePending, id)
+			return proto.StateStopped, workerErr
+		}
+		if workerState == proto.StateRunning && !wait.Acked && time.Since(wait.At) < staleWindow {
+			return proto.StateStopping, ""
+		}
+		if workerState == proto.StateRunning {
+			// Worker never left running — clear stuck pending.
+			delete(s.lifecyclePending, id)
+			return proto.StateRunning, workerErr
+		}
+		return proto.StateStopping, ""
+	case proto.StateStarting:
+		if workerState == proto.StateFailed {
+			delete(s.lifecyclePending, id)
+			return proto.StateFailed, workerErr
+		}
+		if workerState == proto.StateRunning {
+			delete(s.lifecyclePending, id)
+			return proto.StateRunning, workerErr
+		}
+		if workerState == proto.StateStopped && !wait.Acked && time.Since(wait.At) < staleWindow {
+			return proto.StateStarting, ""
+		}
+		return proto.StateStarting, ""
+	default:
+		delete(s.lifecyclePending, id)
+		return workerState, workerErr
+	}
+}
+
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		fail(w, 401, "client certificate required")
@@ -3235,7 +3351,9 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 
 	for _, st := range hb.Instances {
 		if inst, err := s.Store.GetInstance(st.ID); err == nil && inst.WorkerID == id && inst.State != proto.StateDeleting {
-			inst.State, inst.Error = st.State, st.Error
+			nextState, nextErr := st.State, st.Error
+			nextState, nextErr = s.applyLifecycleHeartbeat(inst.ID, inst.State, nextState, nextErr)
+			inst.State, inst.Error = nextState, nextErr
 			s.Store.SaveInstance(inst)
 			s.usageMu.Lock()
 			s.usage[st.ID] = st.Metrics
@@ -3271,7 +3389,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			s.completeExecution(id, res)
 			continue
 		}
-		if strings.HasPrefix(res.OpID, "fileop/") || strings.HasPrefix(res.OpID, "ifileop/") {
+		if strings.HasPrefix(res.OpID, "fileop/") || strings.HasPrefix(res.OpID, "ifileop/") || strings.HasPrefix(res.OpID, "cksfileop/") || strings.HasPrefix(res.OpID, "vpasswd/") {
 			s.completeVolumeFileResult(id, res)
 			continue
 		}

@@ -66,6 +66,14 @@ func (s *Server) kubernetesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/pods/{ns}/{name}/logs", s.auth(s.getKubernetesPodLogs))
 	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/events", s.auth(s.getKubernetesEvents))
 	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/kubeconfig", s.auth(s.getKubernetesKubeconfig))
+	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/terminal", s.auth(s.kubernetesClusterTerminal))
+	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/files", s.auth(s.listKubernetesFiles))
+	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/file", s.auth(s.readKubernetesFile))
+	mux.HandleFunc("PUT /api/v1/kubernetes/clusters/{id}/file", s.auth(s.writeKubernetesFile))
+	mux.HandleFunc("DELETE /api/v1/kubernetes/clusters/{id}/file", s.auth(s.deleteKubernetesFile))
+	mux.HandleFunc("POST /api/v1/kubernetes/clusters/{id}/folder", s.auth(s.createKubernetesFolder))
+	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/archive", s.auth(s.archiveKubernetesFolder))
+	mux.HandleFunc("POST /api/v1/kubernetes/clusters/{id}/move", s.auth(s.moveKubernetesObject))
 	mux.HandleFunc("POST /api/v1/kubernetes/clusters/{id}/protection", s.auth(s.setKubernetesProtection))
 	mux.HandleFunc("GET /api/v1/kubernetes/compatibility", s.auth(s.getKubernetesCompatibility))
 	mux.HandleFunc("GET /api/v1/kubernetes/clusters/{id}/node-pools", s.auth(s.listKubernetesNodePools))
@@ -108,7 +116,7 @@ func kubernetesUnsupportedFeatures() []string {
 	return []string{
 		"Cilium CNI (Flannel remains the default)",
 		"FileVPS kubelet nodes (Phase 4 validation failed)",
-		"Pod exec / interactive terminal",
+		"Pod exec (kubectl exec into a pod)",
 		"Public kube-apiserver / 6443 publish",
 	}
 }
@@ -469,6 +477,20 @@ func (s *Server) getKubernetesEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"cluster_events": cluster.Events, "kubernetes_events": cluster.Inventory.Events, "jobs": clusterJobs})
 }
 
+func kubernetesLabKubeconfigStub(plain []byte) bool {
+	text := string(plain)
+	for _, marker := range []string{
+		"fake-cks-token",
+		"cks-lab-stub.not-a-credential",
+		"cks.lab.local.invalid",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) getKubernetesKubeconfig(w http.ResponseWriter, r *http.Request) {
 	cluster, ok := s.loadKubernetesCluster(w, r)
 	if !ok {
@@ -485,6 +507,10 @@ func (s *Server) getKubernetesKubeconfig(w http.ResponseWriter, r *http.Request)
 	plain, err := s.openKubernetesBytes("kubeconfig:"+cluster.ID, cluster.EncryptedKubeconfig, []byte("clofix-kubernetes-kubeconfig-v1"))
 	if err != nil {
 		fail(w, 503, err.Error())
+		return
+	}
+	if kubernetesLabKubeconfigStub(plain) {
+		fail(w, 409, "Lab CKS has no real kubeconfig. Install a production CKS worker (kubeadm) to download admin.conf.")
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-yaml")

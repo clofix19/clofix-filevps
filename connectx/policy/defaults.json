@@ -1,0 +1,21 @@
+[
+  "rm -rf /",
+  "rm -rf /*",
+  "mkfs",
+  "dd",
+  "chmod 777 /",
+  "chown -R",
+  "passwd",
+  "usermod",
+  "visudo",
+  "crontab -e",
+  "systemctl disable",
+  "systemctl stop",
+  "systemctl mask",
+  "shutdown",
+  "reboot",
+  "poweroff",
+  "halt",
+  "wipefs",
+  "blkdiscard"
+]

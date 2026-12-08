@@ -58,6 +58,16 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-clofixdevsecretkey-change-me}
       CLOFIX_K8S_E2E: ${CLOFIX_K8S_E2E:-}
       CLOFIX_VRE_ENABLED: ${CLOFIX_VRE_ENABLED:-false}
+      # ConnectX + browser Terminal: Admin/worker reach Mac-published relay via host-gateway
+      CLOFIX_RELAY_URL: http://host.docker.internal:8091
+      CLOFIX_RELAY_URL_INTERNAL: http://host.docker.internal:8091
+      CLOFIX_RELAY_SSH: 127.0.0.1:8091
+      CLOFIX_RELAY_SSH_INTERNAL: host.docker.internal:8091
+      # Relay (host) posts command-audit events back to published Admin
+      CLOFIX_ADMIN_URL_INTERNAL: http://127.0.0.1:8080
+      CLOFIX_RELAY_CONTROL_TOKEN: ${CLOFIX_RELAY_CONTROL_TOKEN:-local-relay-control-token}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080"   # Admin UI + API
       - "8443:8443"   # Worker API (mTLS)
@@ -103,6 +113,9 @@ services:
       CLOFIX_USER_NS: "false" # local Docker Desktop only; production keeps user namespaces enabled
       CLOFIX_ZRAM_MB: ${ZRAM_MB:-0} # set ZRAM_MB in .env on Linux hosts with /dev/zram0
       CLOFIX_VRE_ENABLED: ${CLOFIX_VRE_ENABLED:-false}
+      # ConnectX replaces public SSH; set CLOFIX_SSH_GATEWAY=1 only if host OTP SSH gateway is required.
+      CLOFIX_SSH_GATEWAY: ${CLOFIX_SSH_GATEWAY:-0}
+      CLOFIX_RELAY_SSH: host.docker.internal:8091
       CLOFIX_DATABASE_PUBLIC_HOST: 127.0.0.1
       CLOFIX_DATABASE_DIRECTORY_STORAGE: "true" # DEV ONLY: shared with the isolated dind sidecar
       CLOFIX_KUBERNETES_FAKE: ${CLOFIX_KUBERNETES_FAKE:-1} # DEV ONLY: lab CKS without host kubeadm; never set on production workers

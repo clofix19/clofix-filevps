@@ -74,7 +74,12 @@ func NewManager(stateDir, controllerURL string, hc *http.Client, guard *layergua
 }
 
 // Ensure starts or refreshes the gateway for an instance when Secure SSH is enabled.
+// ConnectX is the preferred access path; set CLOFIX_SSH_GATEWAY=1 to keep the host SSH OTP gateway.
 func (m *Manager) Ensure(info InstanceInfo) error {
+	if strings.TrimSpace(os.Getenv("CLOFIX_SSH_GATEWAY")) != "1" {
+		m.Stop(info.ID)
+		return nil
+	}
 	if !proto.SSHSecureEnabled(info.Spec) || info.Spec.SSHPort <= 0 {
 		m.Stop(info.ID)
 		return nil

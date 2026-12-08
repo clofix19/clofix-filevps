@@ -388,39 +388,135 @@ body{display:flex;flex-direction:column;min-height:100vh}
 :root[data-theme="light"] .console-result:hover .console-result-icon,:root[data-theme="light"] .console-result.is-active .console-result-icon{background:#d5ebe5}
 :root[data-theme="light"] .console-result-label,:root[data-theme="light"] .console-more-panel p{color:#4c625f}
 
-/* VPS in-browser terminal */
+/* ConnectX login banner + client config (Terminal / ConnectX panels) */
+.cx-login-banner{
+  margin:10px 0 14px;padding:12px 14px;border:1px solid #334454;border-radius:12px;
+  background:#0e151e;display:grid;gap:10px;
+}
+.cx-login-banner-title{margin:0;font-size:12px;font-weight:750;letter-spacing:.03em;color:#8bf0e0}
+.cx-client-usage{margin:0;color:#b7c7d4;font-size:12px;line-height:1.45}
+.cx-client-usage code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#e8f2f8}
+
+/* VPS console: Terminal + Files as one dual-pane workspace */
 .vps-term-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:nowrap}
 .vps-term-head>div:first-child{min-width:0;flex:1 1 auto}
 .vps-term-head p{overflow-wrap:anywhere}
 .vps-term-head-actions{display:inline-flex;margin-left:auto;flex:0 0 auto;flex-wrap:nowrap;align-items:center;justify-content:flex-end;gap:8px}
 .vps-term-head-actions .badge{white-space:nowrap}
 .vps-term-head-actions .danger{padding:8px 14px;white-space:nowrap}
-.vps-term-workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;margin-top:6px}
-.vps-term-workspace.has-files{grid-template-columns:minmax(0,1fr) minmax(300px,420px)}
-.vps-term-main{min-width:0}
+.vps-term-workspace{
+  display:grid;grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr);gap:0;
+  align-items:stretch;margin-top:10px;
+  border:1px solid #273646;border-radius:14px;overflow:hidden;background:#0a1119;
+  min-height:min(72vh,720px);
+}
+.vps-term-workspace.has-files{grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr)}
+.vps-term-workspace.has-files.files-collapsed{grid-template-columns:1fr}
+.vps-term-workspace.has-files.files-collapsed .vps-files{display:none!important}
+.vps-console-pane{min-width:0;display:flex;flex-direction:column;min-height:0;background:#0a1119}
+.vps-term-main{border-right:1px solid #273646}
+.vps-console-pane-label{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:8px 12px;border-bottom:1px solid #1e2c3a;background:#0e151e;
+  font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#c5d4e0;
+}
+.vps-console-pane-label .muted{
+  font-size:11px;font-weight:500;letter-spacing:0;text-transform:none;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#8aa0b2;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:65%;
+}
 .vps-files[hidden]{display:none!important}
-.vps-term-login{display:grid;gap:14px;max-width:none}
+.vps-term-login{display:flex;flex:1;min-height:0;align-items:center;justify-content:center;padding:20px}
+.vps-term-gate{width:min(100%,440px);display:grid;gap:12px}
+.vps-term-gate-kicker{margin:0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6fd6c4}
+.vps-term-gate-title{margin:0;font-size:1.25rem;font-weight:700;color:#e8f2f8}
 .vps-term-login[hidden],.vps-term-screen[hidden],.vps-term-card[hidden]{display:none!important}
 .vps-term-method{display:inline-flex;gap:4px;padding:4px;border:1px solid #2b3d4d;border-radius:10px;background:#0e151e;width:fit-content}
 .vps-term-method-btn{border:0;border-radius:7px;padding:8px 14px;background:transparent;color:#9eb0c0;font-weight:650;cursor:pointer}
 .vps-term-method-btn:hover{color:#e8f2f8;background:#172330}
 .vps-term-method-btn.is-active{background:#17423d;color:#8bf0e0}
 .vps-term-method-btn:disabled{opacity:.45;cursor:not-allowed}
-.vps-term-hint{margin:0;font-size:12px}
+.vps-term-hint{margin:0;font-size:12px;line-height:1.45}
 .vps-term-card{display:grid;gap:12px;padding:14px;border:1px solid #2b3d4d;border-radius:12px;background:#0e151e}
+.vps-term-card-secondary{background:#0c1219;border-style:dashed}
 .vps-term-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.vps-term-screen{min-width:0}
+.vps-term-screen{min-width:0;flex:1;display:flex;flex-direction:column;min-height:0}
 /* Let xterm size its own viewport/screen - do not force height:100% on those nodes (clips the last row). */
-.vps-term-xterm{box-sizing:border-box;height:min(72vh,680px);min-height:420px;border:1px solid #273646;border-radius:12px;background:#0a1119;padding:0;overflow:hidden}
+.vps-term-xterm{box-sizing:border-box;flex:1;height:auto;min-height:420px;border:0;border-radius:0;background:#0a1119;padding:0;overflow:hidden}
+#cks-term-workspace{min-height:520px}
+#cks-term-workspace.has-files{grid-template-columns:minmax(0,1.35fr) minmax(280px,0.9fr)}
+#cks-term-workspace.has-files.files-collapsed{grid-template-columns:1fr}
+#cks-term-workspace .vps-term-main{min-height:480px}
+#cks-term-xterm{min-height:460px}
+#cks-files{min-height:480px}
+.vps-files-toggle{
+  appearance:none;border:1px solid rgba(148,163,184,.28);background:rgba(15,23,42,.55);
+  color:#dbe7f3;width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;
+  justify-content:center;cursor:pointer;padding:0;flex:0 0 auto
+}
+.vps-files-toggle:hover{border-color:rgba(111,214,196,.45);color:#8bf0e0;background:rgba(23,66,61,.45)}
+.vps-files-toggle.is-collapsed{color:#8bf0e0;border-color:rgba(111,214,196,.4)}
+.vps-files-toggle.is-panel{margin-left:auto}
+.vps-console-pane-label .vps-files-toggle.is-panel{order:3}
+.cks-term-cmdbar{display:inline-flex;align-items:center;gap:10px;margin-left:auto;min-width:0}
+.cks-term-cmdmenu{position:relative}
+.cks-term-cmdmenu>summary{
+  list-style:none;cursor:pointer;user-select:none;
+  padding:3px 10px;border-radius:999px;border:1px solid rgba(148,163,184,.28);
+  background:rgba(15,23,42,.55);color:#dbe7f3;font-size:11px;font-weight:650;letter-spacing:.02em
+}
+.cks-term-cmdmenu>summary::-webkit-details-marker{display:none}
+.cks-term-cmdmenu>summary::after{content:' ▾';opacity:.75}
+.cks-term-cmdmenu[open]>summary{border-color:rgba(111,214,196,.45);color:#8bf0e0;background:rgba(23,66,61,.45)}
+.cks-term-cmdmenu.is-disabled{opacity:.45;pointer-events:none}
+.cks-term-cmdmenu-panel{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:300px;max-width:min(420px,92vw);max-height:min(520px,62vh);
+  overflow:auto;padding:6px;border-radius:12px;border:1px solid rgba(148,163,184,.28);
+  background:#0f1720;box-shadow:0 16px 40px rgba(0,0,0,.4);display:flex;flex-direction:column;gap:2px
+}
+.cks-term-cmdmenu-group{
+  margin:8px 8px 2px;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#7f93a7
+}
+.cks-term-cmdmenu-group:first-child{margin-top:2px}
+.cks-term-cmdmenu-panel button{
+  appearance:none;border:0;background:transparent;color:#e8eef5;text-align:left;
+  padding:7px 10px;border-radius:8px;cursor:pointer;display:flex;align-items:baseline;justify-content:space-between;gap:12px
+}
+.cks-term-cmdmenu-panel button:hover{background:rgba(148,163,184,.14);color:#8bf0e0}
+.cks-term-cmd-label{font:12px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+.cks-term-cmd-hint{font-size:10px;color:#7f93a7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58%}
+.cks-term-cmdmenu-panel button:hover .cks-term-cmd-hint{color:#9ad9cc}
+.vps-fe-menu{
+  position:fixed;z-index:80;min-width:148px;padding:6px;border-radius:10px;
+  background:var(--panel,#111827);border:1px solid rgba(148,163,184,.28);
+  box-shadow:0 12px 32px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:2px
+}
+.vps-fe-menu[hidden]{display:none!important}
+.vps-fe-menu-item{
+  appearance:none;border:0;background:transparent;color:inherit;text-align:left;
+  padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit
+}
+.vps-fe-menu-item:hover{background:rgba(148,163,184,.16)}
+.vps-fe-menu-item.danger{color:#f87171}
 .vps-term-xterm .xterm{padding:6px 8px 10px}
 .vps-term-xterm .xterm-viewport{right:0}
 #vps-term-pem{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;min-height:140px}
-#vps-term-password{max-width:360px}
+#vps-term-password{max-width:none;width:100%}
 .vps-files{
-  border:1px solid var(--line,#273646);border-radius:10px;background:var(--panel2,#0e151e);
-  padding:8px;display:flex;flex-direction:column;gap:6px;min-width:0;
-  height:min(72vh,720px);
+  border:0;border-radius:0;background:#0a1119;
+  padding:0;display:flex;flex-direction:column;gap:0;min-width:0;
+  height:auto;min-height:0;position:relative;
 }
+.vps-files-body{display:flex;flex-direction:column;gap:6px;padding:8px;min-height:0;flex:1}
+.vps-files.is-locked .vps-files-body{opacity:.28;pointer-events:none;filter:grayscale(.35)}
+.vps-files-lock{
+  display:none;position:absolute;inset:40px 10px 10px;z-index:3;
+  place-items:center;align-content:center;text-align:center;gap:6px;padding:20px;
+  border:1px dashed #334454;border-radius:10px;background:color-mix(in srgb,#0a1119 82%,#12202c);
+}
+.vps-files.is-locked .vps-files-lock{display:grid}
+.vps-files-lock strong{font-size:13px;color:#e8f2f8}
+.vps-files-lock .muted{margin:0;font-size:12px;max-width:240px}
 .vps-files-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px}
 .vps-files-head strong{font-size:12px;letter-spacing:.2px}
 .vps-files-head .muted{font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%;color:#8aa0b2}
@@ -434,8 +530,8 @@ body{display:flex;flex-direction:column;min-height:100vh}
 .vps-fe-btn:disabled{opacity:.35;cursor:not-allowed}
 .vps-fe-btn.danger{border-color:#5a3340;color:#ff9aaa;background:#24151a}
 .vps-files-drop{
-  position:relative;min-height:0;flex:1;overflow:auto;border:1px solid #243141;border-radius:8px;
-  background:#0a1119;padding:2px;
+  position:relative;min-height:180px;flex:1;overflow:auto;border:1px solid #243141;border-radius:8px;
+  background:#070d14;padding:2px;
 }
 .vps-files.is-dragover,.vps-files-drop.is-dragover{
   border-color:var(--brand,#3ecf8e);border-style:dashed;
@@ -475,6 +571,8 @@ body{display:flex;flex-direction:column;min-height:100vh}
 .vps-fe-meta{font-size:10px;color:#7f92a6;white-space:nowrap;font-variant-numeric:tabular-nums}
 #vps-files-message{font-size:10px;min-height:1em;color:#8aa0b2}
 @media (max-width:1100px){
-  .vps-term-workspace,.vps-term-workspace.has-files{grid-template-columns:1fr}
-  .vps-files{height:min(52vh,480px)}
+  .vps-term-workspace,.vps-term-workspace.has-files{grid-template-columns:1fr;min-height:0}
+  .vps-term-main{border-right:0;border-bottom:1px solid #273646}
+  .vps-files{min-height:min(48vh,420px)}
+  .vps-term-login{min-height:360px}
 }

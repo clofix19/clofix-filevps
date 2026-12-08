@@ -35,28 +35,14 @@
         <p class="message" id="dns-zone-message" role="status" aria-live="polite"></p>
       </div>
       <div class="panel settings-section" id="dns-records" data-settings-panel aria-labelledby="dns-heading-records" hidden>
-        <h2 id="dns-heading-records" tabindex="-1">Records</h2>
-        <p>Select a FileVPS, load balancer, CKS cluster, database, app or worker to point a name at that service. CKS Service lists the cluster plus Kubernetes Services and Ingresses. Port lists every mapped HTTP, HTTPS, lab, NodePort and guest port. Port is stored and exported as an SRV record.</p>
-        <div class="form-block">
-          <form id="dns-record-form">
-            <input id="dns-record-id" type="hidden">
-            <div class="form-grid">
-              <div class="form-field"><label for="dns-record-resource">Target</label><select id="dns-record-resource"><option value="manual">Manual address</option><option value="vps">FileVPS</option><option value="lb">Load balancer</option><option value="cks">CKS cluster</option><option value="db">Database</option><option value="app">Managed app</option><option value="docker">Docker app</option><option value="worker">Worker</option></select></div>
-              <div class="form-field"><label for="dns-record-target">Service</label><select id="dns-record-target"></select></div>
-              <div class="form-field"><label for="dns-record-name">Name</label><input id="dns-record-name" maxlength="253" required placeholder="www or host.clofix.internal"></div>
-              <div class="form-field"><label id="dns-record-port-label" for="dns-record-port">Port</label><select id="dns-record-port-map" hidden></select><input id="dns-record-port" type="number" min="0" max="65535" value="0" placeholder="22, 80, 3306"></div>
-              <div class="form-field"><label for="dns-record-type">Type</label><select id="dns-record-type"><option value="A">A</option><option value="AAAA">AAAA</option><option value="CNAME">CNAME</option><option value="TXT">TXT</option></select></div>
-              <div class="form-field"><label for="dns-record-value">Value</label><input id="dns-record-value" maxlength="255"></div>
-              <div class="form-field"><label for="dns-record-ttl">TTL</label><input id="dns-record-ttl" type="number" min="30" max="86400" value="60"></div>
-              <div class="form-field form-span"><label for="dns-record-description">Description · optional</label><input id="dns-record-description" maxlength="160"></div>
-            </div>
-            <div class="form-actions row-actions">
-              <button class="primary" id="dns-record-save" type="submit">Add record</button>
-              <button class="secondary" id="dns-record-cancel" type="button" hidden>Cancel</button>
-            </div>
-          </form>
-          <p class="message" id="dns-record-message" role="status" aria-live="polite"></p>
+        <div class="section-head">
+          <div>
+            <h2 id="dns-heading-records" tabindex="-1">Records</h2>
+            <p class="muted">Automatic and manual names for FileVPS, load balancers, CKS, databases, apps and workers. Port is stored and exported as an SRV record.</p>
+          </div>
+          <button class="primary" type="button" id="dns-record-add">＋ Add record</button>
         </div>
+        <p class="message" id="dns-record-page-message" role="status" aria-live="polite"></p>
         <div class="table-wrap"><table id="dns-record-table"></table></div>
       </div>
       <div class="panel settings-section" id="dns-certificates" data-settings-panel aria-labelledby="dns-heading-certificates" hidden>
@@ -90,4 +76,26 @@
     </div>
   </div>
 </section>
+
+<dialog class="terminal-dialog form-dialog" id="dns-record-dialog" aria-labelledby="dns-record-title">
+  <form id="dns-record-form">
+    <div class="section-head"><div><h2 id="dns-record-title">Add DNS record</h2></div><button class="secondary" id="dns-record-close" type="button">Close</button></div>
+    <input id="dns-record-id" type="hidden">
+    <div class="form-grid">
+      <div class="form-field"><label for="dns-record-resource">Target</label><select id="dns-record-resource"><option value="manual">Manual address</option><option value="vps">FileVPS</option><option value="lb">Load balancer</option><option value="cks">CKS cluster</option><option value="db">Database</option><option value="app">Managed app</option><option value="docker">Docker app</option><option value="worker">Worker</option></select></div>
+      <div class="form-field"><label for="dns-record-target">Service</label><select id="dns-record-target"></select></div>
+      <div class="form-field"><label for="dns-record-name">Name</label><input id="dns-record-name" maxlength="253" required placeholder="www or host.clofix.internal"></div>
+      <div class="form-field"><label id="dns-record-port-label" for="dns-record-port">Port</label><select id="dns-record-port-map" hidden></select><input id="dns-record-port" type="number" min="0" max="65535" value="0" placeholder="22, 80, 3306"></div>
+      <div class="form-field"><label for="dns-record-type">Type</label><select id="dns-record-type"><option value="A">A</option><option value="AAAA">AAAA</option><option value="CNAME">CNAME</option><option value="TXT">TXT</option></select></div>
+      <div class="form-field"><label for="dns-record-value">Value</label><input id="dns-record-value" maxlength="255"></div>
+      <div class="form-field"><label for="dns-record-ttl">TTL</label><input id="dns-record-ttl" type="number" min="30" max="86400" value="60"></div>
+      <div class="form-field form-span"><label for="dns-record-description">Description · optional</label><input id="dns-record-description" maxlength="160"></div>
+    </div>
+    <p class="message" id="dns-record-message" role="status" aria-live="polite"></p>
+    <div class="form-actions row-actions">
+      <button class="primary" id="dns-record-save" type="submit">Add record</button>
+      <button class="secondary" id="dns-record-cancel" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
 {{end}}

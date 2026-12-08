@@ -27,8 +27,10 @@ type Capacity struct {
 	WAFReady             bool              `json:"waf_ready,omitempty"`
 	WAFVersion           string            `json:"waf_version,omitempty"`
 	WAFError             string            `json:"waf_error,omitempty"`
-	ServerlessRuntimes   []string          `json:"serverless_runtimes,omitempty"`
-	Serverless           bool              `json:"serverless"`
+	// WAFEngines maps engine id (global|nginx|apache|wildfly|tomcat|…) → readiness for the Engines UI.
+	WAFEngines         map[string]WAFEngineCap `json:"waf_engines,omitempty"`
+	ServerlessRuntimes []string                `json:"serverless_runtimes,omitempty"`
+	Serverless         bool                    `json:"serverless"`
 	GPUs                 []GPUDevice       `json:"gpus,omitempty"`
 	RAMTotal             uint64            `json:"ram_total"`
 	HostReserve          uint64            `json:"host_reserve"`
@@ -90,6 +92,13 @@ type Capacity struct {
 	VREAdvUnsupportedCaps  int     `json:"vre_adv_unsupported_caps,omitempty"`
 	VREAdvPhysicalRAMSaved uint64  `json:"vre_adv_physical_ram_saved,omitempty"`
 	VREAdvWorkloadProfile  string  `json:"vre_adv_workload_profile,omitempty"`
+}
+
+// WAFEngineCap is per-catalog OWASP CRS engine readiness on a worker.
+type WAFEngineCap struct {
+	Ready bool   `json:"ready"`
+	Image string `json:"image,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // GPUDevice is inventory only. Placement and guest assignment are not implemented.

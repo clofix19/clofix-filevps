@@ -67,10 +67,24 @@ func (s *Server) requestInstanceFile(r *http.Request, instanceID string, request
 	}
 }
 
+func (s *Server) instanceFileSpec(id string) (proto.InstanceSpec, error) {
+	inst, err := s.Store.GetInstance(id)
+	if err != nil {
+		return proto.InstanceSpec{}, err
+	}
+	return inst.Spec, nil
+}
+
 func (s *Server) listInstanceFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id := r.PathValue("id")
 	rel := strings.Trim(r.URL.Query().Get("path"), "/")
+	if spec, err := s.instanceFileSpec(id); err == nil {
+		if err := connectXFileAllowed(spec, cxFileList, rel, 0); err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
 	result, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "list", Path: rel})
 	if code != http.StatusOK {
 		fail(w, code, message)
@@ -85,14 +99,31 @@ func (s *Server) listInstanceFiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readInstanceFile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	name := strings.Trim(r.URL.Query().Get("path"), "/")
+	spec, _ := s.instanceFileSpec(id)
+	if err := connectXFileAllowed(spec, cxFileRead, name, 0); err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
 	result, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "read", Path: name})
 	if code != http.StatusOK {
 		fail(w, code, message)
 		return
 	}
+	max := connectXMaxFileBytes(spec)
+	if int64(len(result.Content)) > max {
+		fail(w, http.StatusRequestEntityTooLarge, "file exceeds maximum size allowed by Zero Trust policy")
+		return
+	}
+	if connectXZT(spec).Files.AuditOps || connectXZT(spec).Audit.FileAudit {
+		s.audit(r, "instance.file.read", id, name, map[string]any{"size": len(result.Content)})
+	}
 	if r.URL.Query().Get("text") == "1" {
-		if len(result.Content) > 2<<20 {
-			fail(w, http.StatusRequestEntityTooLarge, "file is larger than the 2 MB edit limit; download it instead")
+		editLimit := max
+		if editLimit > 2<<20 {
+			editLimit = 2 << 20
+		}
+		if int64(len(result.Content)) > editLimit {
+			fail(w, http.StatusRequestEntityTooLarge, "file is larger than the text edit limit; download it instead")
 			return
 		}
 		if !utf8.Valid(result.Content) {
@@ -120,9 +151,15 @@ func (s *Server) writeInstanceFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid file path")
 		return
 	}
-	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+	spec, _ := s.instanceFileSpec(id)
+	max := connectXMaxFileBytes(spec)
+	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if err != nil {
-		fail(w, http.StatusRequestEntityTooLarge, "file upload limit is 4 MB")
+		fail(w, http.StatusRequestEntityTooLarge, "file exceeds maximum size allowed by Zero Trust policy")
+		return
+	}
+	if err := connectXFileAllowed(spec, cxFileWrite, name, len(content)); err != nil {
+		fail(w, http.StatusForbidden, err.Error())
 		return
 	}
 	_, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "write", Path: name, Content: content})
@@ -130,8 +167,8 @@ func (s *Server) writeInstanceFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, code, message)
 		return
 	}
-	s.audit(r, "instance.file.write", id, name, nil)
-	writeJSON(w, http.StatusOK, map[string]any{"saved": true, "path": name, "size": len(content)})
+	s.audit(r, "instance.file.write", id, name, map[string]any{"size": len(content)})
+	writeJSON(w, http.StatusOK, map[string]any{"saved": true, "path": name, "size": len(content), "max_file_mb": connectXZT(spec).Files.MaxFileMB})
 }
 
 func (s *Server) createInstanceFolder(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +184,12 @@ func (s *Server) createInstanceFolder(w http.ResponseWriter, r *http.Request) {
 	if !validVolumeRelativePath(name, false) {
 		fail(w, http.StatusBadRequest, "invalid folder path")
 		return
+	}
+	if spec, err := s.instanceFileSpec(id); err == nil {
+		if err := connectXFileAllowed(spec, cxFileMkdir, name, 0); err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
 	}
 	_, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "mkdir", Path: name})
 	if code != http.StatusOK {
@@ -164,6 +207,12 @@ func (s *Server) deleteInstanceFile(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid path")
 		return
 	}
+	if spec, err := s.instanceFileSpec(id); err == nil {
+		if err := connectXFileAllowed(spec, cxFileDelete, name, 0); err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
 	_, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "delete", Path: name, Recursive: r.URL.Query().Get("recursive") == "1"})
 	if code != http.StatusOK {
 		fail(w, code, message)
@@ -176,9 +225,18 @@ func (s *Server) deleteInstanceFile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) archiveInstanceFolder(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	name := strings.Trim(r.URL.Query().Get("path"), "/")
+	spec, _ := s.instanceFileSpec(id)
+	if err := connectXFileAllowed(spec, cxFileRead, name, 0); err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
 	result, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "archive", Path: name})
 	if code != http.StatusOK {
 		fail(w, code, message)
+		return
+	}
+	if int64(len(result.Content)) > connectXMaxFileBytes(spec) {
+		fail(w, http.StatusRequestEntityTooLarge, "archive exceeds maximum size allowed by Zero Trust policy")
 		return
 	}
 	base := path.Base(name)
@@ -209,6 +267,16 @@ func (s *Server) moveInstanceObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src := strings.Trim(in.From, "/")
+	if spec, err := s.instanceFileSpec(id); err == nil {
+		if err := connectXFileAllowed(spec, cxFileMove, src, 0); err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+		if err := connectXFileAllowed(spec, cxFileMove, dest, 0); err != nil {
+			fail(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
 	_, code, message := s.requestInstanceFile(r, id, proto.InstanceFileRequest{Action: "move", Path: src, Dest: dest})
 	if code != http.StatusOK {
 		fail(w, code, message)

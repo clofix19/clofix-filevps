@@ -30,12 +30,12 @@
   'logs-live':'▶','logs-sources':'▤','logs-alerts':'⚑','logs-analysis':'◫',
   'iam-users-panel':'◎','iam-groups-panel':'☰','iam-policies-panel':'▤','iam-keys-panel':'◇',
   'profile-overview':'◎','profile-details':'▤','profile-mfa':'◆','profile-ips':'⇄',
-  'cks-clusters':'◎','cks-workloads':'▦','cks-pools':'▣','cks-addons':'＋','cks-helm':'⬡',
-  'cks-events':'⚑','cks-ops':'⚙','cks-integrate':'⇄',
+  'cks-overview':'◎','cks-clusters':'▦','cks-monitor':'⌖','cks-nodes':'▣','cks-workloads':'☰',
+  'cks-pools':'◫','cks-addons':'＋','cks-helm':'⬡','cks-events':'⚑','cks-jobs':'▶','cks-ops':'⚙','cks-integrate':'⇄',
   'library-software':'▦','library-apps':'◇',
   'apps-list':'▦','apps-runs':'▶',
   'docker-overview':'◎','docker-containers':'⬡','docker-apps':'▦','docker-quick':'◇',
-  'docker-compose':'☰','docker-images':'▤','docker-networks':'⇄','docker-volumes':'◫',
+  'docker-compose':'☰','docker-images':'▤','docker-registries':'◇','docker-networks':'⇄','docker-volumes':'◫',
   'docker-deployments':'▶','docker-monitoring':'⌖','docker-backups':'↻','docker-security':'◈',
   'docker-engine':'⚙'
  };

@@ -54,7 +54,7 @@
   }
 
   function currentMethod() {
-    return $('vps-term-method')?.value === 'password' ? 'password' : 'pem';
+    return 'password';
   }
 
   function instanceAuth(inst) {
@@ -65,47 +65,19 @@
   }
 
   function setMethod(method, fromUser, inst) {
+    if ($('vps-term-method')) $('vps-term-method').value = 'password';
+    if ($('vps-term-password-wrap')) $('vps-term-password-wrap').hidden = false;
+    if ($('vps-term-pem-wrap')) $('vps-term-pem-wrap').hidden = true;
     const auth = instanceAuth(inst || (typeof instances !== 'undefined' ? instances : []).find((x) => x.id === selectedID));
-    let next = method === 'password' ? 'password' : 'pem';
-    // Only force PAM when there is no key at all.
-    if (next === 'pem' && !auth.key && auth.pam) next = 'password';
-    if ($('vps-term-method')) $('vps-term-method').value = next;
-    const pemBtn = $('vps-term-method-pem');
-    const pwBtn = $('vps-term-method-password');
-    if (pemBtn) {
-      pemBtn.disabled = false;
-      pemBtn.classList.toggle('is-active', next === 'pem');
-      pemBtn.setAttribute('aria-pressed', next === 'pem' ? 'true' : 'false');
-      pemBtn.title = !auth.key ? 'No authorized SSH key on this VPS yet' : '';
-    }
-    if (pwBtn) {
-      pwBtn.disabled = false;
-      pwBtn.classList.toggle('is-active', next === 'password');
-      pwBtn.setAttribute('aria-pressed', next === 'password' ? 'true' : 'false');
-      pwBtn.title = auth.pam
-        ? 'Root password login is enabled'
-        : 'Set a root password under Access to enable PAM on this VPS';
-    }
-    if ($('vps-term-pem-wrap')) $('vps-term-pem-wrap').hidden = next !== 'pem';
-    if ($('vps-term-password-wrap')) $('vps-term-password-wrap').hidden = next !== 'password';
     if ($('vps-term-hint')) {
-      if (next === 'pem') {
-        $('vps-term-hint').textContent = 'Use the private PEM downloaded when this VPS was created (not the public ssh-ed25519 line).';
-      } else if (auth.pam) {
-        $('vps-term-hint').textContent = 'Enter the root password set at create time, or updated under Access → Root password.';
-      } else {
-        $('vps-term-hint').textContent = 'PAM is off for this VPS. Open Access → Root password, set a password (enables PAM), then connect here.';
-      }
+      $('vps-term-hint').textContent = auth.pam
+        ? 'Enter the root password, then Connect.'
+        : 'Set a root password under Access first, wait a few seconds, then Connect.';
     }
-    if (fromUser) {
-      methodChosen = true;
-      // Keep credentials isolated when switching tabs.
-      if (next === 'pem' && $('vps-term-password')) $('vps-term-password').value = '';
-      if (next === 'password') {
-        if ($('vps-term-pem')) $('vps-term-pem').value = '';
-        if ($('vps-term-pem-file')) $('vps-term-pem-file').value = '';
-      }
+    if ($('vps-term-auth-badge')) {
+      $('vps-term-auth-badge').textContent = auth.pam ? 'Password ready' : 'Set password';
     }
+    if (fromUser) methodChosen = true;
   }
 
   function fitTerm() {
@@ -141,8 +113,11 @@
     if ($('vps-term-connect')) $('vps-term-connect').disabled = connected;
     if ($('vps-term-sub')) {
       $('vps-term-sub').textContent = connected
-        ? 'Live root shell - click Exit to close the session.'
-        : 'Interactive root shell in the browser (PEM or PAM).';
+        ? 'Live console — shell left, files right. Exit closes the session.'
+        : 'One console: root shell on the left, filesystem on the right. Connect with root password.';
+    }
+    if ($('vps-term-pane-note')) {
+      $('vps-term-pane-note').textContent = connected ? 'session live' : 'awaiting auth';
     }
     // Files explorer unlocks only after a live shell session.
     if (typeof window.setVPSFilesAccess === 'function') {
@@ -165,19 +140,11 @@
   function updateAuthBadge(inst) {
     const badge = $('vps-term-auth-badge');
     if (!badge) return;
-    const pam = !!inst?.spec?.password_auth;
-    const key = !!(inst?.spec?.ssh_authorized_key || '').trim();
-    if (pam && key) {
-      badge.textContent = 'PEM + PAM';
-      badge.className = 'badge RUNNING';
-    } else if (pam) {
-      badge.textContent = 'PAM';
-      badge.className = 'badge STARTING';
-    } else if (key) {
-      badge.textContent = 'PEM';
+    if (inst?.spec?.password_auth) {
+      badge.textContent = 'Password ready';
       badge.className = 'badge RUNNING';
     } else {
-      badge.textContent = 'No login';
+      badge.textContent = 'Set password';
       badge.className = 'badge STOPPED';
     }
   }
@@ -309,59 +276,24 @@
     const inst = (typeof instances !== 'undefined' ? instances : []).find((x) => x.id === id);
     if (!inst) { msg('VPS not found.'); return; }
     if (inst.state !== 'RUNNING') { msg('VPS must be running.'); return; }
-    if (inst.spec?.protection_mode !== false) { msg('Disable Protection Mode before opening a shell.'); return; }
-    if (inst.spec?.ssh_login_blocked) { msg('SSH login is blocked for this VPS.'); return; }
+    if (inst.spec?.protection_mode !== false && inst.spec?.ssh_secure_access === false) {
+      msg('Disable Protection Mode before opening a shell.');
+      return;
+    }
+    if (inst.spec?.ssh_login_blocked) {
+      msg('Shell access is blocked (Security → Shell Access Block).');
+      return;
+    }
 
-    const auth = instanceAuth(inst);
-    let method = methodAtClick === 'password' ? 'password' : 'pem';
-    if (method === 'password' && !auth.pam) {
-      if (auth.key) {
-        msg('Password login is off on this VPS. Switch to PEM key, or set a root password under Access → Root password and wait a few seconds.');
-      } else {
-        msg('PAM is off. Set a root password under Access → Root password, wait a few seconds, then retry.');
-      }
-      return;
-    }
-    if (method === 'pem' && !auth.key) {
-      if (auth.pam) {
-        msg('No authorized SSH key on this VPS. Switch to PAM password, or add a key under Access.');
-      } else {
-        msg('No authorized SSH key on this VPS. Use PAM password, or add a key under Access.');
-      }
-      return;
-    }
-    // Restore fields if refresh wiped them so the user still sees what will be sent.
-    if (method === 'pem' && pemAtClick && $('vps-term-pem') && !$('vps-term-pem').value.trim()) {
-      $('vps-term-pem').value = pemAtClick;
-    }
-    if (method === 'password' && passwordAtClick && $('vps-term-password') && !$('vps-term-password').value) {
+    const method = 'password';
+    if (passwordAtClick && $('vps-term-password') && !$('vps-term-password').value) {
       $('vps-term-password').value = passwordAtClick;
     }
-    // fromUser=false: keep snapshotted credentials; only sync method UI state.
     setMethod(method, false, inst);
     methodChosen = true;
-    const payload = { method, cols: 80, rows: 24 };
-    if (method === 'password') {
-      payload.password = passwordAtClick;
-      if (payload.password.length < 8) { msg('Enter the root PAM password (min 8 characters).'); return; }
-    } else {
-      payload.private_key = pemAtClick;
-      const key = payload.private_key;
-      if (!key) { msg('Paste or choose a private PEM key.'); return; }
-      if (/^ssh-(ed25519|rsa)|ecdsa-sha2-/.test(key.split('\n')[0])) {
-        msg('Paste the private PEM (BEGIN PRIVATE KEY), not the public ssh-… line.');
-        return;
-      }
-      if (!/BEGIN [^\n]*PRIVATE KEY/.test(key)) {
-        msg('Private key must include a BEGIN … PRIVATE KEY PEM block.');
-        return;
-      }
-    }
-    lastAuth = {
-      method,
-      password: payload.password || '',
-      private_key: payload.private_key || '',
-    };
+    const payload = { method, cols: 80, rows: 24, password: passwordAtClick };
+    if (payload.password.length < 8) { msg('Enter the root password (min 8 characters). Set one below if needed.'); return; }
+    lastAuth = { method, password: payload.password || '', private_key: '' };
 
     msg('Connecting…');
     disconnect(); // close prior socket only; keep resume until Exit
@@ -498,6 +430,13 @@
   window.refreshVPSTerminalPanel = function refreshVPSTerminalPanel(inst) {
     if (!$('detail-terminal')) return;
     preferAuthMethod(inst, false);
+    if (typeof window.loadConnectXClientConfig === 'function') {
+      window.loadConnectXClientConfig(false).then((cfg) => {
+        if (cfg && typeof window.renderConnectXBanner === 'function') {
+          window.renderConnectXBanner(cfg, 'vps-term-banner-title', 'vps-term-config-cf');
+        }
+      }).catch(() => {});
+    }
     if (inst?.state !== 'RUNNING' && (connected || sessionReady)) {
       disconnect('VPS is no longer running', { clearResume: true });
       return;
@@ -523,7 +462,7 @@
       const inst = (typeof instances !== 'undefined' ? instances : []).find((x) => x.id === selectedID);
       setMethod('password', true, inst);
       if (inst && !instanceAuth(inst).pam) {
-        msg('PAM is off until you set a root password under Access → Root password.');
+        msg('Set a root password under Access → Root password, then connect here.');
       }
     });
     $('vps-term-pem-file')?.addEventListener('change', async (e) => {

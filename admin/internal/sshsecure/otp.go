@@ -46,12 +46,24 @@ func SetPepperForTest(v string) {
 // GenerateOTP returns a cryptographically secure six-digit OTP and its keyed hash.
 // The plaintext OTP must never be logged or persisted.
 func GenerateOTP() (code string, hash string, err error) {
+	return GenerateOTPDigits(OTPDigits)
+}
+
+// GenerateOTPDigits returns an n-digit OTP (6 legacy Secure SSH, 8 ConnectX).
+func GenerateOTPDigits(digits int) (code string, hash string, err error) {
+	if digits != 6 && digits != 8 {
+		digits = OTPDigits
+	}
+	mod := uint64(1)
+	for i := 0; i < digits; i++ {
+		mod *= 10
+	}
 	var buf [8]byte
 	if _, err = rand.Read(buf[:]); err != nil {
 		return "", "", fmt.Errorf("%w: entropy unavailable", ErrFailClosed)
 	}
-	n := binary.BigEndian.Uint64(buf[:]) % 1_000_000
-	code = fmt.Sprintf("%06d", n)
+	n := binary.BigEndian.Uint64(buf[:]) % mod
+	code = fmt.Sprintf("%0*d", digits, n)
 	hash = HashOTP(code)
 	return code, hash, nil
 }
@@ -76,7 +88,8 @@ func normalizeOTP(code string) string {
 
 // MatchOTP compares a candidate OTP to a stored keyed hash in constant time.
 func MatchOTP(code, hash string) bool {
-	if len(hash) != 64 || len(normalizeOTP(code)) != OTPDigits {
+	n := len(normalizeOTP(code))
+	if len(hash) != 64 || (n != OTPDigits && n != 8) {
 		return false
 	}
 	got := HashOTP(code)

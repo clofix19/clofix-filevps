@@ -168,10 +168,10 @@ func (d *securityCenterStore) save() error {
 
 func securityModeTemplates() []map[string]any {
 	return []map[string]any{
-		{"id": "standard", "name": "Standard", "description": "Everyday secure baseline: read-only guest root, SSH allowed, VPS can still be deleted from admin.", "controls": map[string]any{"protection_mode": true, "delete_protection": false, "ssh_login_blocked": false}},
-		{"id": "hardened", "name": "Hardened", "description": "Stronger posture: read-only root plus delete lock. SSH still allowed for admin work.", "controls": map[string]any{"protection_mode": true, "delete_protection": true, "ssh_login_blocked": false, "firewall_cidr": "planned", "waf": "planned"}},
-		{"id": "lockdown", "name": "Lockdown", "description": "Incident lock: read-only root, new SSH logins blocked, VPS delete blocked.", "controls": map[string]any{"protection_mode": true, "delete_protection": true, "ssh_login_blocked": true, "firewall_cidr": "planned"}},
-		{"id": "maintenance", "name": "Maintenance", "description": "Change window: Protection off so packages/WAF can be installed; SSH allowed.", "controls": map[string]any{"protection_mode": false, "ssh_login_blocked": false}},
+		{"id": "standard", "name": "Standard", "description": "Everyday baseline: read-only guest root, Terminal/ConnectX allowed, VPS can still be deleted from admin.", "controls": map[string]any{"protection_mode": true, "delete_protection": false, "ssh_login_blocked": false}},
+		{"id": "hardened", "name": "Hardened", "description": "Stronger posture: read-only root plus delete lock. Terminal/ConnectX still allowed for admin work.", "controls": map[string]any{"protection_mode": true, "delete_protection": true, "ssh_login_blocked": false, "firewall_cidr": "planned", "waf": "planned"}},
+		{"id": "lockdown", "name": "Lockdown", "description": "Incident lock: read-only root, Terminal/ConnectX shell blocked, VPS delete blocked.", "controls": map[string]any{"protection_mode": true, "delete_protection": true, "ssh_login_blocked": true, "firewall_cidr": "planned"}},
+		{"id": "maintenance", "name": "Maintenance", "description": "Change window: Protection off so packages/WAF can be installed; Terminal/ConnectX allowed.", "controls": map[string]any{"protection_mode": false, "ssh_login_blocked": false}},
 		{"id": "web_protection", "name": "Web Block", "description": "Keeps Protection on for disk integrity. Install OWASP CRS WAF separately to block SQLi/XSS/RCE over HTTP.", "controls": map[string]any{"protection_mode": true, "waf": "planned"}},
 	}
 }

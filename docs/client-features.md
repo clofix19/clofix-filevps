@@ -307,13 +307,13 @@ Deploy containers and Compose stacks on the worker Docker Engine. Tenants do **n
 
 ### About
 
-Shared **OWASP CRS** (ModSecurity) engines on workers. You create **bindings** for FileVPS HTTP or Docker apps—no per-guest engine reinstall.
+Shared **OWASP CRS** (ModSecurity) engines on workers — choose **global**, **nginx**, **apache**, **wildfly**, or **tomcat** per binding. Official CRS images are nginx/apache; WildFly/Tomcat run the nginx CRS edge in front of those backends. You create **bindings** for FileVPS HTTP or Docker apps—no per-guest engine reinstall.
 
 ### Sub-features
 
 | Sub-feature | Purpose |
 |---|---|
-| Engines | Worker readiness and errors |
+| Engines | Per-worker global / nginx / apache / wildfly / tomcat readiness |
 | Bindings | Activate WAF for a Docker or VPS target |
 | Binding detail · Overview | Status and target info |
 | Binding detail · Traffic & attacks | Hits, blocks, client IPs |
@@ -322,8 +322,8 @@ Shared **OWASP CRS** (ModSecurity) engines on workers. You create **bindings** f
 
 ### What you can do
 
-- See which workers have a ready WAF engine  
-- Bind WAF to FileVPS or Docker applications/containers  
+- See which workers have ready global / nginx / apache / wildfly / tomcat WAF engines  
+- Bind WAF to FileVPS, Docker, Quick Apps, or CKS and pick the CRS engine  
 - Inspect attack analytics; tune rule groups; customize error pages  
 
 ### Benefits

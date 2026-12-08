@@ -184,7 +184,7 @@ type Operation struct {
 	BackupDest    string            `json:"backup_dest,omitempty"`
 	EngineAction  string            `json:"engine_action,omitempty"` // install|start|stop|restart|upgrade
 	Env           map[string]string `json:"env,omitempty"`
-	// WAF edge proxy (OWASP CRS nginx sidecar in front of a CloFix container or FileVPS).
+	// WAF edge proxy (OWASP CRS nginx/apache sidecar in front of a CloFix container or FileVPS).
 	WAFTargetID   string            `json:"waf_target_id,omitempty"`
 	WAFBackend    string            `json:"waf_backend,omitempty"`
 	WAFPorts      []PortPublish     `json:"waf_ports,omitempty"`
@@ -192,6 +192,114 @@ type Operation struct {
 	WAFErrorPages map[string]string `json:"waf_error_pages,omitempty"`
 	// WAFMode: "" = Docker container edge; "vps" = FileVPS host gateway (no guest install).
 	WAFMode string `json:"waf_mode,omitempty"`
+	// WAFEngine: global|nginx|apache|wildfly|tomcat — catalog id for edge CRS proxy.
+	WAFEngine string `json:"waf_engine,omitempty"`
+}
+
+// WAF engine catalog ids. Official OWASP CRS images are nginx/apache only;
+// global/wildfly/tomcat are edge profiles that run the nginx CRS proxy in front of those backends.
+const (
+	WAFEngineGlobal  = "global"
+	WAFEngineNginx   = "nginx"
+	WAFEngineApache  = "apache"
+	WAFEngineWildFly = "wildfly"
+	WAFEngineTomcat  = "tomcat"
+	WAFImageNginx    = "owasp/modsecurity-crs:nginx"
+	WAFImageApache   = "owasp/modsecurity-crs:apache"
+)
+
+// WAFEngineInfo describes a selectable edge WAF engine.
+type WAFEngineInfo struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Image   string `json:"image"`
+	Proxy   string `json:"proxy"` // nginx | apache — reload / error-page family
+	Summary string `json:"summary,omitempty"`
+}
+
+var wafEngineCatalog = []WAFEngineInfo{
+	{ID: WAFEngineGlobal, Label: "Global", Image: WAFImageNginx, Proxy: WAFEngineNginx, Summary: "Default shared CRS edge (nginx proxy)"},
+	{ID: WAFEngineNginx, Label: "nginx", Image: WAFImageNginx, Proxy: WAFEngineNginx, Summary: "owasp/modsecurity-crs:nginx"},
+	{ID: WAFEngineApache, Label: "Apache httpd", Image: WAFImageApache, Proxy: WAFEngineApache, Summary: "owasp/modsecurity-crs:apache"},
+	{ID: WAFEngineWildFly, Label: "WildFly", Image: WAFImageNginx, Proxy: WAFEngineNginx, Summary: "CRS edge in front of WildFly"},
+	{ID: WAFEngineTomcat, Label: "Tomcat", Image: WAFImageNginx, Proxy: WAFEngineNginx, Summary: "CRS edge in front of Tomcat"},
+}
+
+// WAFEngines returns the known edge WAF engine catalog (extensible).
+func WAFEngines() []WAFEngineInfo {
+	out := make([]WAFEngineInfo, len(wafEngineCatalog))
+	copy(out, wafEngineCatalog)
+	return out
+}
+
+// WAFEngineIDs returns catalog ids in display order.
+func WAFEngineIDs() []string {
+	ids := make([]string, 0, len(wafEngineCatalog))
+	for _, e := range wafEngineCatalog {
+		ids = append(ids, e.ID)
+	}
+	return ids
+}
+
+// WAFPullImages returns unique CRS images that workers should pre-pull.
+func WAFPullImages() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range wafEngineCatalog {
+		if e.Image == "" || seen[e.Image] {
+			continue
+		}
+		seen[e.Image] = true
+		out = append(out, e.Image)
+	}
+	return out
+}
+
+func wafEngineByID(id string) (WAFEngineInfo, bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	for _, e := range wafEngineCatalog {
+		if e.ID == id {
+			return e, true
+		}
+	}
+	return WAFEngineInfo{}, false
+}
+
+// NormalizeWAFEngine returns a catalog engine id (default global).
+func NormalizeWAFEngine(engine string) string {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "", WAFEngineGlobal, "default", "shared":
+		return WAFEngineGlobal
+	case WAFEngineNginx:
+		return WAFEngineNginx
+	case WAFEngineApache, "httpd", "httpd2":
+		return WAFEngineApache
+	case WAFEngineWildFly, "jboss":
+		return WAFEngineWildFly
+	case WAFEngineTomcat, "catalina":
+		return WAFEngineTomcat
+	default:
+		if _, ok := wafEngineByID(engine); ok {
+			return strings.ToLower(strings.TrimSpace(engine))
+		}
+		return WAFEngineGlobal
+	}
+}
+
+// WAFImageForEngine returns the OWASP CRS image for the engine.
+func WAFImageForEngine(engine string) string {
+	if e, ok := wafEngineByID(NormalizeWAFEngine(engine)); ok && e.Image != "" {
+		return e.Image
+	}
+	return WAFImageNginx
+}
+
+// WAFProxyFamily returns nginx or apache for reload / custom error-page injection.
+func WAFProxyFamily(engine string) string {
+	if e, ok := wafEngineByID(NormalizeWAFEngine(engine)); ok && e.Proxy != "" {
+		return e.Proxy
+	}
+	return WAFEngineNginx
 }
 
 // WAFCount is a labeled counter for WAF analytics (IP, URI, attack tag).
