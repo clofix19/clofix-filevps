@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/clofix/filevps/worker/internal/config"
+	"github.com/clofix/filevps/worker/internal/dnsstub"
 	"github.com/clofix/filevps/worker/internal/engine/cgroups"
 	"github.com/clofix/filevps/worker/internal/engine/image"
 	"github.com/clofix/filevps/worker/internal/engine/network"
@@ -43,7 +44,7 @@ var wafTagByCategory = map[string]string{
 	"nodejs": "id:934000-934999", "java": "id:944000-944999",
 	"shell": "language-shell", "powershell": "language-powershell",
 	"javascript": "language-javascript", "aspnet": "language-aspnet",
-	"disclosure": "attack-disclosure",
+	"disclosure":  "attack-disclosure",
 	"leakage_sql": "id:951000-951999", "leakage_java": "id:952000-952999",
 	"leakage_php": "id:953000-953999", "leakage_iis": "id:954000-954999",
 }
@@ -85,6 +86,9 @@ type Engine struct {
 	efsMounts         map[string]*s3MountProcess
 	dnsMu             sync.Mutex
 	dnsHosts          []proto.DNSHost
+	dnsStub           *dnsstub.Stub
+	dnsStubAddr       string
+	dnsStubActive     bool
 	fwMu              sync.Mutex
 	hostFW            proto.FirewallSpec
 	vpsFW             map[string]proto.FirewallSpec
@@ -173,7 +177,9 @@ const legacyDefaultGuestInit = "mkdir -p /run/sshd && ssh-keygen -A && exec /usr
 func defaultGuestInit() []string {
 	// /run/lock is required by apache2/sysv helpers (Ubuntu /var/lock -> /run/lock).
 	boot := "mkdir -p /run/lock /run/sshd /run/nginx /run/modsecurity /run/redis /run/mysqld /var/log/nginx /var/cache/nginx /var/log/redis; chmod 1777 /run/lock; chown www-data:www-data /run/modsecurity 2>/dev/null || true; " +
-		"( " +
+		// Double fork: the boot subshell is orphaned to PID 1 (the reaper) instead of
+		// staying a child of `sleep`, which would never reap it.
+		"( ( " +
 		"if [ -f /etc/redis/redis.conf ]; then " +
 		"sed -i 's/^daemonize .*/daemonize yes/' /etc/redis/redis.conf; " +
 		"grep -q '^daemonize yes' /etc/redis/redis.conf || echo 'daemonize yes' >> /etc/redis/redis.conf; " +
@@ -182,7 +188,7 @@ func defaultGuestInit() []string {
 		"for svc in nginx apache2 mysql mariadb postgresql haproxy memcached supervisor tomcat10 wildfly; do " +
 		"if [ -x /etc/init.d/$svc ]; then timeout 20 service $svc start || true; fi; done; " +
 		"for f in /etc/init.d/php*-fpm; do [ -x \"$f\" ] && timeout 20 service ${f##*/} start || true; done " +
-		") >/tmp/clofix-boot-services.log 2>&1 & " +
+		") >/tmp/clofix-boot-services.log 2>&1 & ); " +
 		"exec /bin/sleep infinity"
 	return []string{"/bin/sh", "-c", boot}
 }
@@ -201,6 +207,10 @@ func guestInitNeedsUpgrade(init []string) bool {
 	}
 	// Older boots omitted /run/lock; apache2 then fails configtest/start.
 	if !strings.Contains(cur, "/run/lock") {
+		return true
+	}
+	// Older boots left the service subshell as an unreaped child of sleep.
+	if strings.Contains(cur, "clofix-boot-services.log") && !strings.Contains(cur, "( ( ") {
 		return true
 	}
 	return false
@@ -995,10 +1005,14 @@ func (e *Engine) configureDNS(m *Meta) error {
 		return nil
 	}
 	p := filepath.Join(e.merged(m.ID), "etc", "resolv.conf")
+	want := []byte(e.guestResolvConf())
+	if cur, err := os.ReadFile(p); err == nil && string(cur) == string(want) {
+		return nil
+	}
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.WriteFile(p, []byte("nameserver 1.1.1.1\nnameserver 8.8.8.8\n"), 0o644)
+	return os.WriteFile(p, want, 0o644)
 }
 
 // ensureGuestSSHD previously auto-started guest sshd. ConnectX replaces SSH login,
@@ -1235,6 +1249,7 @@ func (e *Engine) startLocked(id string) error {
 	}
 	mem := uint64(m.Spec.RAMMB) << 20
 	lim := cgroups.Limits{MemMax: mem, MemHigh: mem / 10 * 9, SwapMax: uint64(proto.SwapLimitMB(m.Spec)) << 20, CPUQuota: m.Spec.CPU, Pids: orDefault(m.Spec.Pids, 512)}
+	lim.CPUSet = e.guestCPUSet(id, m.Spec.CPU)
 	if e.VRE != nil && e.VRE.Active() {
 		vcfg := e.VRE.Config()
 		lim.OOMGroup = true
@@ -1380,7 +1395,11 @@ func (e *Engine) startLocked(id string) error {
 	}
 	e.setState(m, proto.StateRunning, "")
 	e.ensureSSHGateway(m)
-	go e.ensureGuestSystemd(id)
+	go func() {
+		// apt-based tool installs must finish before user data takes the dpkg lock.
+		e.ensureGuestSystemd(id)
+		e.runUserData(id)
+	}()
 	go e.ensureGuestSSHD(id)
 	go func() { // reap and record exit
 		<-done
@@ -1571,6 +1590,11 @@ func (e *Engine) Apply(op proto.Operation) error {
 			return errors.New("port update requires instance spec")
 		}
 		return e.UpdatePorts(op.InstanceID, *op.Spec)
+	case proto.ActionUpdateNetwork:
+		if op.Spec == nil {
+			return errors.New("network update requires instance spec")
+		}
+		return e.UpdateNetwork(op.InstanceID, *op.Spec)
 	case proto.ActionUpdateFirewall:
 		if op.Firewall == nil {
 			return errors.New("firewall update requires spec")
@@ -1685,6 +1709,7 @@ func (e *Engine) UpdateResources(id string, requested proto.InstanceSpec) error 
 	if e.CG.Alive(id) {
 		mem := uint64(m.Spec.RAMMB) << 20
 		lim := cgroups.Limits{MemMax: mem, MemHigh: mem / 10 * 9, SwapMax: uint64(proto.SwapLimitMB(m.Spec)) << 20, CPUQuota: m.Spec.CPU, Pids: orDefault(m.Spec.Pids, 512)}
+		lim.CPUSet = e.guestCPUSet(id, m.Spec.CPU)
 		if e.VRE != nil && e.VRE.Active() {
 			vcfg := e.VRE.Config()
 			lim.OOMGroup = true
@@ -2048,6 +2073,9 @@ func (e *Engine) UsedNetwork() (map[string]bool, map[int]bool) {
 		if m.Spec.IPAddress != "" {
 			ips[m.Spec.IPAddress] = true
 		}
+		for _, ip := range m.Spec.SecondaryIPs {
+			ips[ip] = true
+		}
 		if m.Spec.SSHPort > 0 {
 			ports[m.Spec.SSHPort] = true
 		}
@@ -2069,7 +2097,7 @@ func (e *Engine) Statuses() []proto.InstanceStatus {
 			st = proto.StateStopped
 		}
 		var cpuPercent float64
-		memoryCurrent := e.CG.MemoryCurrent(m.ID)
+		memoryCurrent := guestMemoryUsed(e.CG.MemoryCurrent(m.ID), vresource.CollectVPSMemStats(m.ID))
 		if st == proto.StateRunning {
 			usage := e.CG.CPUUsageUsec(m.ID)
 			if previous, ok := e.cpuSamples[m.ID]; ok && usage >= previous.usage && m.Spec.CPU > 0 {
@@ -2093,6 +2121,15 @@ func (e *Engine) Statuses() []proto.InstanceStatus {
 		})
 	}
 	return out
+}
+
+// guestMemoryUsed reports memory like `free` "used": cgroup usage minus page
+// cache, which the kernel drops on demand before the VPS limit is hit.
+func guestMemoryUsed(current uint64, ms vresource.VPSMemStats) uint64 {
+	if ms.Current == 0 || ms.File >= current {
+		return current
+	}
+	return current - ms.File
 }
 
 func (e *Engine) instanceMetrics(m *Meta, cpuPercent float64, memoryCurrent uint64, running bool, now time.Time) proto.InstanceMetrics {
@@ -3324,6 +3361,80 @@ func (e *Engine) UpdatePorts(id string, spec proto.InstanceSpec) error {
 			_ = e.Network.SyncPorts(id, m.Spec.IPAddress, m.Spec.SSHPort, previous)
 		}
 		return err
+	}
+	return nil
+}
+
+// UpdateNetwork assigns a new private address (and VPC) to an instance. A running
+// guest is re-addressed in place; a stopped one picks it up on the next start.
+func (e *Engine) UpdateNetwork(id string, spec proto.InstanceSpec) error {
+	if !network.ValidGuestAddress(spec.IPAddress) {
+		return fmt.Errorf("invalid private address %q", spec.IPAddress)
+	}
+	e.mu.Lock()
+	m, ok := e.meta[id]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("instance %s not found", id)
+	}
+	wanted := map[string]bool{spec.IPAddress: true}
+	for _, ip := range spec.SecondaryIPs {
+		if !network.ValidGuestAddress(ip) || wanted[ip] {
+			e.mu.Unlock()
+			return fmt.Errorf("invalid or duplicate secondary address %q", ip)
+		}
+		wanted[ip] = true
+	}
+	for otherID, other := range e.meta {
+		if otherID == id {
+			continue
+		}
+		for _, ip := range append([]string{other.Spec.IPAddress}, other.Spec.SecondaryIPs...) {
+			if wanted[ip] {
+				e.mu.Unlock()
+				return fmt.Errorf("address %s is already used on this worker", ip)
+			}
+		}
+	}
+	previous := m.Spec
+	m.Spec.IPAddress, m.Spec.VPCID = spec.IPAddress, spec.VPCID
+	m.Spec.SecondaryIPs = append([]string(nil), spec.SecondaryIPs...)
+	running := m.State == proto.StateRunning && m.Pid > 0
+	live := running && previous.IPAddress != m.Spec.IPAddress
+	revert := func() {
+		if live {
+			_ = e.Network.ChangeAddress(m.Pid, m.Spec.IPAddress, previous.IPAddress)
+			_ = e.Network.SyncPorts(id, previous.IPAddress, previous.SSHPort, previous)
+		}
+		if running {
+			_ = e.Network.SyncSecondaryAddresses(m.Pid, m.Spec.SecondaryIPs, previous.SecondaryIPs)
+		}
+	}
+	var err error
+	if live {
+		err = e.Network.ChangeAddress(m.Pid, previous.IPAddress, m.Spec.IPAddress)
+		if err == nil {
+			err = e.Network.SyncPorts(id, m.Spec.IPAddress, m.Spec.SSHPort, m.Spec)
+		}
+	}
+	if err == nil && running {
+		err = e.Network.SyncSecondaryAddresses(m.Pid, previous.SecondaryIPs, m.Spec.SecondaryIPs)
+	}
+	if err != nil {
+		revert()
+		m.Spec = previous
+		e.mu.Unlock()
+		return err
+	}
+	if err := e.save(m); err != nil {
+		revert()
+		m.Spec = previous
+		e.mu.Unlock()
+		return err
+	}
+	e.mu.Unlock()
+	if live {
+		e.applyRememberedVPSFirewall(id, spec.IPAddress)
 	}
 	return nil
 }

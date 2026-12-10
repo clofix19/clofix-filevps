@@ -202,25 +202,59 @@
    no_docker_socket:'No docker.sock mounts',
    cap_drop_all:'Drop all Linux capabilities',
    no_new_privileges:'No new privileges',
-   tenant_isolation:'Tenant isolation'
+   tenant_isolation:'Tenant isolation',
+   no_host_mounts:'No host path mounts',
+   pids_limit:'Process limit (1024 per container)',
+   log_limits:'Log rotation (10 MB × 3 files)',
+   no_swap:'No swap beyond the memory limit',
+   read_only_root:'Read-only root filesystem',
+   pinned_images:'Pinned image tags only'
   };
   const keys=Object.keys(labels);
   const enabledCount=keys.filter(k=>defaults[k]===true).length;
   if($('docker-sec-hardening'))$('docker-sec-hardening').textContent=`${enabledCount}/${keys.length}`;
-  if($('docker-sec-hardening-note'))$('docker-sec-hardening-note').textContent=enabledCount===keys.length?'All defaults enforced':'Review disabled controls';
+  const baseKeys=keys.filter(k=>k!=='read_only_root'&&k!=='pinned_images');
+  if($('docker-sec-hardening-note'))$('docker-sec-hardening-note').textContent=baseKeys.every(k=>defaults[k]===true)?'All default controls enforced':'Review disabled controls';
   const dt=$('docker-sec-defaults-table');
-  row(dt,['Control','Status','Detail'],true);
+  const locked=Array.isArray(security?.locked)?security.locked:[],canEdit=security?.can_edit===true;
+  const risk={
+   no_privileged:'Containers may request privileged mode and full host device access.',
+   no_host_network:'Containers may share the worker host network and bypass port isolation.',
+   no_docker_socket:'Containers may mount docker.sock, which gives root control of the worker.',
+   cap_drop_all:'Containers keep Docker default Linux capabilities.',
+   no_new_privileges:'Processes may gain privileges through setuid binaries.',
+   no_host_mounts:'Containers may bind-mount worker host folders such as /etc or /.',
+   pids_limit:'A container can fork without limit and exhaust the worker (fork bomb).',
+   log_limits:'Container logs can grow until the worker disk is full.',
+   no_swap:'Containers may swap to the worker disk beyond their memory limit.',
+   read_only_root:'Not enforced: containers can write to their image filesystem.',
+   pinned_images:'Not enforced: :latest or untagged images are allowed and can change silently.'
+  };
+  const optIn={
+   read_only_root:'Every new container gets a read-only root with a writable /tmp. Images that write elsewhere (nginx cache, databases) will fail unless they use volumes.',
+   pinned_images:'New deployments must use a specific tag or digest; :latest and untagged images are rejected.'
+  };
+  row(dt,['Control','Status','Detail','Action'],true);
   keys.forEach(k=>{
    const on=defaults[k]===true;
    const b=document.createElement('span');
-   b.className='badge '+(on?'RUNNING':'STOPPED');
-   b.textContent=on?'Enforced':'Off';
-   row(dt,[labels[k],b,k]);
+   b.className='badge '+(on?'RUNNING':optIn[k]?'STOPPED':'FAILED');
+   b.textContent=on?'Enforced':optIn[k]?'Optional · off':'Disabled';
+   let act='-';
+   if(locked.includes(k))act='Always enforced';
+   else if(canEdit){
+    act=document.createElement('button');act.type='button';act.className=on?'small-btn danger':'small-btn';
+    act.textContent=on?'Disable':'Enforce';
+    act.onclick=()=>setDockerHardening(k,!on,labels[k],risk[k],optIn[k]);
+   }
+   row(dt,[labels[k],b,on?k:(risk[k]||k),act]);
   });
-  if(!keys.length)row(dt,['No hardening defaults reported.','','']);
+  if(!keys.length)row(dt,['No hardening defaults reported.','','','']);
 
   const scanner=security?.scanner||'Not configured';
   if($('docker-sec-scanner-note'))$('docker-sec-scanner-note').textContent=typeof scanner==='string'?scanner:'Image scanner status from worker.';
+
+  renderDockerScans(Array.isArray(security?.scans)?security.scans:[]);
 
   const targets=Array.isArray(security?.waf?.targets)?security.waf.targets:(Array.isArray(dockerWAFTargets)?dockerWAFTargets:[]);
   const wafInstalled=targets.filter(t=>String(t.waf_state||'').toUpperCase()==='INSTALLED').length;
@@ -253,7 +287,92 @@
    const whenTxt=when?(Number.isFinite(Date.parse(when))?new Date(when).toLocaleString():String(when)):'-';
    row(et,[whenTxt,ev.type||ev.action||'-',ev.target||ev.asset||ev.id||'-',ev.detail||ev.message||ev.result||'-']);
   });
-  if($('docker-sec-message'))$('docker-sec-message').textContent='';
+  if($('docker-sec-message')&&!$('docker-sec-message').dataset.sticky)$('docker-sec-message').textContent='';
+ }
+ const scanSevOrder=['CRITICAL','HIGH','MEDIUM','LOW','UNKNOWN'];
+ let scanDetail=null;
+ function scanBadge(sc){
+  const res=sc.result||{},b=document.createElement('span');
+  const st=sc.state==='QUEUED'||sc.state==='RUNNING'?'STARTING':sc.state==='FAILED'||res.status==='unavailable'?'FAILED':(res.counts?.CRITICAL||res.counts?.HIGH)?'FAILED':'RUNNING';
+  b.className='badge '+st;
+  b.textContent=sc.state==='QUEUED'?'Queued':sc.state==='RUNNING'?'Scanning…':sc.state==='FAILED'?'Failed':res.status==='unavailable'?'Scanner missing':res.total?`${res.total} found`:'Clean';
+  return b;
+ }
+ function scanCounts(res){
+  const c=res?.counts||{};
+  return scanSevOrder.slice(0,4).map(k=>`${k[0]}${k.slice(1).toLowerCase()} ${c[k]||0}`).join(' · ');
+ }
+ function renderDockerScans(scans){
+  const t=$('docker-scan-table');if(!t)return;
+  row(t,['Image','Status','Findings','Fixable','Worker','Scanned','Action'],true);
+  if(!scans.length){row(t,['No scans yet. Enter an image above and select Scan image.','','','','','','']);return;}
+  scans.forEach(sc=>{
+   const res=sc.result||{},when=sc.finished&&!String(sc.finished).startsWith('0001')?sc.finished:sc.created;
+   const acts=document.createElement('div');acts.className='row-actions';
+   const view=document.createElement('button');view.type='button';view.className='small-btn';view.textContent='View';
+   view.disabled=sc.state==='QUEUED'||sc.state==='RUNNING';
+   view.onclick=()=>openDockerScan(sc.id);
+   const again=document.createElement('button');again.type='button';again.className='small-btn';again.textContent='Rescan';
+   again.onclick=()=>queueDockerScan(sc.image);
+   const del=document.createElement('button');del.type='button';del.className='small-btn danger';del.textContent='Delete';
+   del.disabled=sc.state==='QUEUED'||sc.state==='RUNNING';
+   del.onclick=()=>deleteDockerScan(sc);
+   acts.append(view,again,del);
+   const findings=sc.state==='FAILED'?(sc.error||'Scan failed'):res.status==='unavailable'?(res.reason||'Scanner unavailable'):res.counts?scanCounts(res):'-';
+   row(t,[sc.image||'-',scanBadge(sc),findings,res.counts?String(res.fixable||0):'-',sc.worker_id||'-',when?new Date(when).toLocaleString():'-',acts]);
+  });
+ }
+ async function setDockerHardening(key,enforce,label,risk,enforceWarn){
+  const msg=$('docker-sec-message');
+  if(enforce&&enforceWarn&&!confirm(`Enforce "${label}"?\n\n${enforceWarn}`))return;
+  if(!enforce&&!confirm(`Disable "${label}"?\n\n${risk||''}\n\nApplies to containers and Compose apps created or redeployed from now on, for every tenant.`))return;
+  try{
+   await api('PUT','/api/docker/security/hardening',{[key]:enforce});
+   await refresh(true);
+   if(msg){msg.dataset.sticky='1';msg.textContent=`${label}: ${enforce?'enforced':'disabled'}. Redeploy existing containers to apply it to them.`;setTimeout(()=>delete msg.dataset.sticky,15000);}
+  }catch(e){if(msg)msg.textContent=e.message;}
+ }
+ async function deleteDockerScan(sc){
+  const msg=$('docker-scan-message');
+  if(!confirm(`Delete the scan of ${sc.image||sc.id}? Its findings will be removed.`))return;
+  try{await api('DELETE','/api/docker/security/scans/'+encodeURIComponent(sc.id));if(msg)msg.textContent=`Scan of ${sc.image||sc.id} deleted.`;await refresh(true);}catch(e){if(msg)msg.textContent=e.message;}
+ }
+ async function queueDockerScan(image){
+  const msg=$('docker-scan-message');
+  try{await api('POST','/api/docker/security/scan',{image});if(msg)msg.textContent=`Scan queued for ${image}. The first scan downloads the vulnerability database and can take a few minutes.`;await refresh(true);}catch(e){if(msg)msg.textContent=e.message;}
+ }
+ function renderScanDetail(){
+  const sc=scanDetail;if(!sc)return;
+  const res=sc.result||{},t=$('docker-scan-vulns'),logs=$('docker-scan-logs');
+  $('docker-scan-title').textContent=sc.image||'Scan results';
+  const parts=[];
+  if(sc.state==='FAILED')parts.push(sc.error||'Scan failed');
+  else if(res.status==='unavailable')parts.push(res.reason||'Scanner unavailable');
+  else{
+   parts.push(`${res.total||0} vulnerabilities (${scanCounts(res)}), ${res.fixable||0} with a fix`);
+   if(res.os)parts.push(res.os);
+   if(res.scanner)parts.push(res.scanner);
+   if(res.truncated)parts.push(`showing the ${(res.vulnerabilities||[]).length} most severe`);
+  }
+  $('docker-scan-summary').textContent=parts.join(' · ');
+  logs.hidden=!sc.logs;logs.textContent=sc.logs||'';
+  const sev=$('docker-scan-filter').value,fixOnly=$('docker-scan-fixable').checked;
+  const list=(res.vulnerabilities||[]).filter(v=>(!sev||v.severity===sev)&&(!fixOnly||v.fixed));
+  row(t,['Severity','ID','Package','Installed','Fixed in','Title'],true);
+  if(!list.length)row(t,[res.total?'No findings match the filter.':'No vulnerabilities found.','','','','','']);
+  list.forEach(v=>{
+   const b=document.createElement('span');b.className='badge '+(v.severity==='CRITICAL'||v.severity==='HIGH'?'FAILED':v.severity==='MEDIUM'?'STARTING':'STOPPED');b.textContent=v.severity;
+   let id=v.id;
+   if(v.url&&/^https:\/\//.test(v.url)){id=document.createElement('a');id.href=v.url;id.target='_blank';id.rel='noopener noreferrer';id.textContent=v.id;}
+   row(t,[b,id,v.package+(v.target?` (${v.target})`:''),v.installed||'-',v.fixed||'-',v.title||'-']);
+  });
+ }
+ async function openDockerScan(id){
+  const dlg=$('docker-scan-dialog');if(!dlg)return;
+  scanDetail=null;$('docker-scan-summary').textContent='Loading…';$('docker-scan-filter').value='';$('docker-scan-fixable').checked=false;
+  row($('docker-scan-vulns'),['Severity','ID','Package','Installed','Fixed in','Title'],true);
+  dlg.showModal();
+  try{scanDetail=await api('GET','/api/docker/security/scans/'+encodeURIComponent(id));renderScanDetail();}catch(e){$('docker-scan-summary').textContent=e.message;}
  }
  function renderDockerMetrics(metrics){
   if(!$('docker-mon-workers-table'))return;
@@ -1160,9 +1279,12 @@
  on('docker-backup-refresh',async()=>{try{await refresh(true);note('Backups refreshed');}catch(e){note(e.message);}});
  on('docker-app-volume-add',()=>addAppVolumeMount());
  on('docker-scan-run',async()=>{
-  const image=$('docker-scan-image')?.value.trim();if(!image){note('Enter an image to scan');return;}
-  try{await api('POST','/api/docker/security/scan',{image});note('Scan queued (requires trivy on worker)');await refresh(true);}catch(e){note(e.message);}
+  const image=$('docker-scan-image')?.value.trim();if(!image){if($('docker-scan-message'))$('docker-scan-message').textContent='Enter an image to scan, for example nginx:1.27-alpine.';return;}
+  await queueDockerScan(image);
  });
+ on('docker-scan-close',()=>$('docker-scan-dialog')?.close());
+ $('docker-scan-filter')?.addEventListener('change',renderScanDetail);
+ $('docker-scan-fixable')?.addEventListener('change',renderScanDetail);
  if($('docker-waf-target'))$('docker-waf-target').onchange=()=>{dockerWAFTarget=$('docker-waf-target').value;dockerWAFErrorDirty=false;dockerWAFErrorSource='';renderDockerWAF();};
  on('docker-waf-install',async()=>{
   const t=dockerWAFSelected(),msg=$('docker-waf-message');if(!t)return;
@@ -1208,7 +1330,7 @@
  $('save')?.addEventListener('click',()=>refresh(true));
  setInterval(()=>{
   if(document.hidden)return;
-  if($('docker-deploy-dialog')?.open||$('docker-log-dialog')?.open||$('docker-registry-dialog')?.open||$('docker-git-dialog')?.open||$('docker-volume-dialog')?.open||$('docker-compose-dialog')?.open||$('docker-backup-dialog')?.open)return;
+  if($('docker-deploy-dialog')?.open||$('docker-log-dialog')?.open||$('docker-registry-dialog')?.open||$('docker-git-dialog')?.open||$('docker-volume-dialog')?.open||$('docker-compose-dialog')?.open||$('docker-backup-dialog')?.open||$('docker-scan-dialog')?.open)return;
   refresh(false);
  },8000);
  window.cfPageRefreshers=window.cfPageRefreshers||{};

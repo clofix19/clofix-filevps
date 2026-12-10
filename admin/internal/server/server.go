@@ -38,6 +38,11 @@ import (
 )
 
 type Server struct {
+	migrations        sync.Map // VPS ID -> *vpsMigration
+	networkChanges    sync.Map // VPS ID -> pendingNetworkChange
+	clones            sync.Map // source VPS ID -> *cloneJob
+	automationBusy    sync.Map // VPS ID -> scheduled backup or data clone running
+	automation        *automationStore
 	quotaMu           sync.Mutex
 	license           *controllerLicense
 	monitoring        *monitoringStore
@@ -81,6 +86,11 @@ type Server struct {
 	serviceInstalls map[string]map[string]string
 	volumeFileMu    sync.Mutex
 	volumeFileWait  map[string]volumeFileWaiter
+	cxLoginFails    connectXLoginFails
+	dnsRuntimeOnce  sync.Once
+	dnsRuntime      *dnsRuntime
+	zoneCAMu        sync.Mutex
+	zoneCA          *zoneCA
 	backups         map[string]proto.BackupInfo
 	certificates    *certificateStore
 	platform        *platformStore
@@ -115,7 +125,7 @@ func New(s store.Store, ca *pki.CA, adminToken, uiDir string) *Server {
 	if dataDir == "" {
 		dataDir = "/var/lib/clofix-controller"
 	}
-	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir), vre: loadVRE(dataDir), lifecyclePending: map[string]lifecycleWait{}}
+	server := &Server{license: loadControllerLicense(dataDir), monitoring: loadMonitoring(dataDir), balancers: loadBalancers(dataDir), applications: loadServerless(dataDir), billing: loadBilling(dataDir), dns: loadDNS(dataDir), vpcs: loadVPCs(dataDir), automation: loadAutomation(dataDir), sshKeys: loadSSHKeys(dataDir), logs: loadLogs(dataDir), firewall: loadFirewall(dataDir), efs: loadEFS(dataDir), clusters: loadClusterServices(dataDir), securityCenter: loadSecurityCenter(dataDir), waf: loadWAF(dataDir), secrets: loadSecrets(dataDir), metricsHistory: loadMetricsHistory(dataDir), Store: s, CA: ca, AdminToken: adminToken, Sched: scheduler.DefaultConfig(), UIDir: uiDir, S3: objectstore.New(dataDir), S3MasterAddress: os.Getenv("CLOFIX_S3_MASTER_ADDRESS"), failures: map[string][]time.Time{}, usage: map[string]proto.InstanceMetrics{}, services: map[string][]proto.ServiceStatus{}, serviceInstalls: map[string]map[string]string{}, volumeFileWait: map[string]volumeFileWaiter{}, backups: map[string]proto.BackupInfo{}, certificates: loadCertificates(dataDir), platform: loadPlatform(dataDir), images: loadImageCatalog(dataDir), s3Pool: loadS3PoolSettings(dataDir), vre: loadVRE(dataDir), lifecyclePending: map[string]lifecycleWait{}}
 	server.initDatabases(dataDir)
 	server.initKubernetes(dataDir)
 	server.initDocker(dataDir)
@@ -169,6 +179,7 @@ func (s *Server) AdminHandler() http.Handler {
 	s.billingRoutes(mux)
 	s.dnsRoutes(mux)
 	s.vpcRoutes(mux)
+	s.automationRoutes(mux)
 	s.sshKeyRoutes(mux)
 	s.sshSecureRoutes(mux)
 	s.connectXRoutes(mux)
@@ -227,6 +238,14 @@ func (s *Server) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /api/backups", s.auth(s.listBackups))
 	mux.HandleFunc("POST /api/instances/{id}/backups", s.auth(s.createBackup))
 	mux.HandleFunc("POST /api/backups/{id}/migrate", s.auth(s.migrateBackup))
+	mux.HandleFunc("POST /api/instances/{id}/migrate", s.auth(s.migrateInstance))
+	mux.HandleFunc("GET /api/instances/{id}/network", s.auth(s.getInstanceNetwork))
+	mux.HandleFunc("PUT /api/instances/{id}/tags", s.auth(s.setInstanceTags))
+	mux.HandleFunc("GET /api/instance-tags", s.auth(s.listInstanceTagKeys))
+	mux.HandleFunc("POST /api/instances/{id}/stop-protection", s.auth(s.setStopProtection))
+	mux.HandleFunc("POST /api/instances/{id}/clone", s.auth(s.cloneInstance))
+	mux.HandleFunc("POST /api/instances/{id}/network", s.auth(s.updateInstanceNetwork))
+	mux.HandleFunc("GET /api/instances/{id}/migration", s.auth(s.getInstanceMigration))
 	mux.HandleFunc("DELETE /api/backups/{id}", s.auth(s.deleteBackup))
 	mux.HandleFunc("GET /api/volumes", s.auth(s.listVolumes))
 	mux.HandleFunc("POST /api/volumes", s.auth(s.createVolume))
@@ -981,12 +1000,18 @@ func (s *Server) listInstances(w http.ResponseWriter, r *http.Request) {
 		Metrics         proto.InstanceMetrics `json:"metrics"`
 		Services        []proto.ServiceStatus `json:"services,omitempty"`
 		ServiceInstalls map[string]string     `json:"service_installs,omitempty"`
+		Migration       *vpsMigrationView     `json:"migration,omitempty"`
+		Clone           map[string]any        `json:"clone,omitempty"`
 	}
 	views := make([]instanceView, 0, len(is))
+	match := tagFilter(r.URL.Query().Get("tag"))
 	s.usageMu.RLock()
 	defer s.usageMu.RUnlock()
 	for _, i := range is {
-		views = append(views, instanceView{Instance: i, Metrics: s.usage[i.ID], Services: s.services[i.ID], ServiceInstalls: s.serviceInstalls[i.ID]})
+		if match != nil && !match(i) {
+			continue
+		}
+		views = append(views, instanceView{Instance: i, Metrics: s.usage[i.ID], Services: s.services[i.ID], ServiceInstalls: s.serviceInstalls[i.ID], Migration: s.migrationView(i.ID), Clone: s.cloneView(i.ID)})
 	}
 	writeJSON(w, 200, views)
 }
@@ -1652,6 +1677,35 @@ func (s *Server) normalizeLocalS3PoolEndpoints() error {
 	return nil
 }
 
+// clofixS3Defaults points a CloFix S3 connection at the built-in pool. The endpoint
+// is always the pool, so pool credentials are never sent to a user-chosen host.
+func (s *Server) clofixS3Defaults(r *http.Request, c *objectstore.Config) error {
+	endpoint := strings.TrimRight(os.Getenv("CLOFIX_S3_ENDPOINT"), "/")
+	if endpoint == "" {
+		endpoint = "http://s3pool:8333"
+	}
+	c.Endpoint = endpoint
+	if c.Name == "" {
+		c.Name = "CloFix S3"
+	}
+	if strings.TrimSpace(c.Bucket) == "" {
+		c.Bucket = "master"
+	}
+	if strings.TrimSpace(c.Region) == "" {
+		c.Region = "us-east-1"
+	}
+	if c.AccessKey == "" && c.SecretKey == "" {
+		if principalFrom(r).Kind != "admin" {
+			return fmt.Errorf("CloFix S3 access keys are required; ask a platform admin to create the CloFix S3 connection")
+		}
+		c.AccessKey, c.SecretKey = os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY")
+		if c.AccessKey == "" || c.SecretKey == "" {
+			return fmt.Errorf("the CloFix S3 pool credentials are not configured on the controller (S3_ACCESS_KEY / S3_SECRET_KEY)")
+		}
+	}
+	return nil
+}
+
 func (s *Server) createS3Connection(w http.ResponseWriter, r *http.Request) {
 	var c objectstore.Config
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&c); err != nil {
@@ -1661,6 +1715,12 @@ func (s *Server) createS3Connection(w http.ResponseWriter, r *http.Request) {
 	c.ID = "s3-" + randHex(8)
 	c.AccountID = s.stampAccount(principalFrom(r))
 	c.Name = strings.TrimSpace(c.Name)
+	if c.Provider == "clofix" {
+		if err := s.clofixS3Defaults(r, &c); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if err := s.S3.SaveConnection(c); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
@@ -2719,6 +2779,17 @@ func (s *Server) createInstance(w http.ResponseWriter, r *http.Request) {
 		sp.BackupID = backup.ID
 		sp.Image.Name, sp.Image.Version = restoreImage(backup.Image)
 	}
+	if err := applyUserData(&sp); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if tags, err := normalizeTags(sp.Tags); err != nil {
+		fail(w, 400, err.Error())
+		return
+	} else {
+		sp.Tags = tags
+	}
+	sp.SecondaryIPs = nil
 	if sp.ProtectionMode == nil {
 		enabled := true
 		sp.ProtectionMode = &enabled
@@ -2880,6 +2951,10 @@ func (s *Server) instanceOp(action string) http.HandlerFunc {
 			return
 		}
 		previousState := inst.State
+		if action == proto.ActionStop && inst.Spec.StopProtection {
+			fail(w, http.StatusConflict, "VPS Stop Protection is enabled; turn it off before stopping")
+			return
+		}
 		if action == proto.ActionDelete {
 			if inst.Spec.DeleteProtection {
 				fail(w, http.StatusConflict, "VPS Delete Protection is enabled; disable it in VPS Details first")
@@ -3394,6 +3469,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		parts := strings.Split(res.OpID, "/") // instance or volume operation ID
+		if len(parts) == 4 && parts[0] == "backup" && (parts[2] == "export" || parts[2] == "import") {
+			s.completeVolumeFileResult(id, res)
+			continue
+		}
 		if len(parts) == 4 && parts[0] == "backup" {
 			s.usageMu.Lock()
 			backup, exists := s.backups[parts[1]]
@@ -3429,6 +3508,8 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch {
+		case parts[1] == proto.ActionUpdateNetwork:
+			s.completeNetworkUpdate(inst, res)
 		case res.OK && parts[1] == proto.ActionDelete:
 			s.firewall.dropInstance(inst.ID)
 			s.dropEFSInstance(inst.ID)
@@ -3524,5 +3605,5 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	dockerOps, dockerAck := s.dockerHeartbeat(id, hb.DockerResults, hb.DockerStatus)
 	ops = append(ops, dockerOps...)
 	s.recordAllMetricsSnapshots()
-	writeJSON(w, 200, proto.HeartbeatResponse{Operations: ops, DatabaseAcknowledged: acknowledged, KubernetesAcknowledged: kubeAck, DockerAcknowledged: dockerAck, S3MasterAddress: s.S3MasterAddress, DNSHosts: s.dnsHostEntries(), LogSources: s.logSourcesForWorker(id), Firewalls: s.firewallsForWorker(id), EFSShares: s.efsSharesForWorker(id), VRE: s.vreConfigForWorker()})
+	writeJSON(w, 200, proto.HeartbeatResponse{Operations: ops, DatabaseAcknowledged: acknowledged, KubernetesAcknowledged: kubeAck, DockerAcknowledged: dockerAck, S3MasterAddress: s.S3MasterAddress, DNSHosts: s.dnsHostEntries(), DNSResolver: s.dnsResolverForWorkers(), LogSources: s.logSourcesForWorker(id), Firewalls: s.firewallsForWorker(id), EFSShares: s.efsSharesForWorker(id), VRE: s.vreConfigForWorker()})
 }

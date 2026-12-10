@@ -4,10 +4,16 @@
   <div class="settings-layout">
     <nav class="settings-nav" aria-label="DNS sections">
       <a href="#dns-overview" data-settings-link aria-controls="dns-overview" aria-current="location"><strong>Overview</strong><span>Zone and automatic coverage</span></a>
-      <a href="#dns-zone" data-settings-link aria-controls="dns-zone"><strong>Zone settings</strong><span>Domain, TTL and auto sources</span></a>
+      <a href="#dns-domains" data-settings-link aria-controls="dns-domains"><strong>Domains</strong><span>clofix.internal and your domains</span></a>
+      <a href="#dns-zone" data-settings-link aria-controls="dns-zone"><strong>Zone settings</strong><span>TTL, publish address, auto sources</span></a>
       <a href="#dns-records" data-settings-link aria-controls="dns-records"><strong>Records</strong><span>Automatic and manual names</span></a>
-      <a href="#dns-certificates" data-settings-link aria-controls="dns-certificates"><strong>Certificates</strong><span>ACME TLS for ALB and apps</span></a>
-      <a href="#dns-zonefile" data-settings-link aria-controls="dns-zonefile"><strong>Zone file</strong><span>BIND-style export</span></a>
+      <a href="#dns-health" data-settings-link aria-controls="dns-health"><strong>Health &amp; failover</strong><span>Optional primary/secondary records</span></a>
+      <a href="#dns-resolver" data-settings-link aria-controls="dns-resolver"><strong>Resolver &amp; DNSSEC</strong><span>Upstreams and validation</span></a>
+      <a href="#dns-firewall" data-settings-link aria-controls="dns-firewall"><strong>DNS Firewall</strong><span>Allow, block, refuse, redirect</span></a>
+      <a href="#dns-blocklist" data-settings-link aria-controls="dns-blocklist"><strong>Malicious domains</strong><span>Threat feeds and custom lists</span></a>
+      <a href="#dns-protection" data-settings-link aria-controls="dns-protection"><strong>Rate limit &amp; DDoS</strong><span>Per-IP limits, RRL, bans</span></a>
+      <a href="#dns-activity" data-settings-link aria-controls="dns-activity"><strong>Security activity</strong><span>Counters and recent blocks</span></a>
+      <a href="#dns-certificates" data-settings-link aria-controls="dns-certificates"><strong>Certificates</strong><span>Let's Encrypt + CloFix CA, auto renew</span></a>
     </nav>
     <div class="settings-content">
       <div class="panel settings-section" id="dns-overview" data-settings-panel aria-labelledby="dns-heading-overview">
@@ -17,10 +23,9 @@
       </div>
       <div class="panel settings-section" id="dns-zone" data-settings-panel aria-labelledby="dns-heading-zone" hidden>
         <h2 id="dns-heading-zone" tabindex="-1">Zone settings</h2>
-        <p>Names are created as <code>{id}.{service}.{zone}</code>. A publish address is used only when an ALB has no allocated IP.</p>
         <form id="dns-zone-form">
           <div class="form-grid">
-            <div class="form-field"><label for="dns-zone-domain">Zone</label><input id="dns-zone-domain" maxlength="253" required placeholder="clofix.internal"></div>
+            <div class="form-field form-span"><label for="dns-zone-ns">Nameservers for customer domains</label><input id="dns-zone-ns" maxlength="400" placeholder="ns1.clofix.com, ns2.clofix.com"></div>
             <div class="form-field"><label for="dns-zone-ttl">TTL · seconds</label><input id="dns-zone-ttl" type="number" min="30" max="86400" value="60" required></div>
             <div class="form-field form-span"><label for="dns-zone-publish">Publish address · optional IPv4</label><input id="dns-zone-publish" maxlength="45" placeholder="Used for ALB records without an allocated IP"></div>
           </div>
@@ -34,48 +39,177 @@
         </form>
         <p class="message" id="dns-zone-message" role="status" aria-live="polite"></p>
       </div>
+      <div class="panel settings-section" id="dns-domains" data-settings-panel aria-labelledby="dns-heading-domains" hidden>
+        <div class="section-head">
+          <div><h2 id="dns-heading-domains" tabindex="-1">Domains</h2></div>
+          <button class="primary" type="button" id="dns-domain-add">＋ Add domain</button>
+        </div>
+        <div class="form-block">
+          <p class="message" id="dns-domain-message" role="status" aria-live="polite"></p>
+          <div class="table-wrap"><table id="dns-domain-table" data-inline-actions></table></div>
+        </div>
+      </div>
       <div class="panel settings-section" id="dns-records" data-settings-panel aria-labelledby="dns-heading-records" hidden>
         <div class="section-head">
           <div>
             <h2 id="dns-heading-records" tabindex="-1">Records</h2>
             <p class="muted">Automatic and manual names for FileVPS, load balancers, CKS, databases, apps and workers. Port is stored and exported as an SRV record.</p>
           </div>
-          <button class="primary" type="button" id="dns-record-add">＋ Add record</button>
+          <div class="row-actions"><select id="dns-record-filter" aria-label="Domain"></select><button class="primary" type="button" id="dns-record-add">＋ Add record</button></div>
         </div>
         <p class="message" id="dns-record-page-message" role="status" aria-live="polite"></p>
         <div class="table-wrap"><table id="dns-record-table"></table></div>
       </div>
+      <div class="panel settings-section" id="dns-health" data-settings-panel aria-labelledby="dns-heading-health" hidden>
+        <h2 id="dns-heading-health" tabindex="-1">Health checks &amp; failover</h2>
+        <p class="muted">Optional per record. Plain records are always answered. To fail over: add a record and turn on <strong>Health check &amp; failover</strong> with role <em>Primary</em>; then add a second record with the same name and role <em>Secondary</em>. DNS answers healthy primaries, else healthy secondaries, else all primaries. Failover records use a 30 second TTL. Checks also appear on the Health checks page.</p>
+        <div class="table-wrap"><table id="dns-health-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="dns-resolver" data-settings-panel aria-labelledby="dns-heading-resolver" hidden>
+        <h2 id="dns-heading-resolver" tabindex="-1">Resolver &amp; DNSSEC</h2>
+        <p class="muted">With the resolver on, names outside the zone are forwarded to the upstreams. Answers pass through the DNS firewall and the malicious-domain blocklist, and are checked with DNSSEC. VPS guests use it through the worker stub at <code>10.231.0.1</code>. Recursion is only offered to allowed clients, so this is never an open resolver.</p>
+        <form id="dns-resolver-form" class="dns-sec-form">
+          <label><input id="dns-res-enabled" type="checkbox"> Resolve outside names (forwarding resolver for guests)</label>
+          <div class="form-grid">
+            <div class="form-field"><label for="dns-res-dnssec">DNSSEC</label><select id="dns-res-dnssec"><option value="validate">Validate · bogus answers get SERVFAIL</option><option value="strict">Strict · also verify signed denial records</option><option value="off">Off</option></select></div>
+            <div class="form-field"><label for="dns-res-cache">Cache entries</label><input id="dns-res-cache" type="number" min="100" max="200000"></div>
+            <div class="form-field"><label for="dns-res-upstreams">Upstream resolvers · one per line</label><textarea id="dns-res-upstreams" rows="3" placeholder="1.1.1.1&#10;8.8.8.8"></textarea></div>
+            <div class="form-field"><label for="dns-res-allowed">Allowed clients · CIDR per line</label><textarea id="dns-res-allowed" rows="3"></textarea></div>
+            <div class="form-field form-span"><label for="dns-res-trusted">Trusted forwarders · CIDR per line</label><textarea id="dns-res-trusted" rows="2"></textarea><small class="muted">Worker stubs in these networks may pass the guest address (EDNS Client Subnet, guest range 10.231.0.0/16 only).</small></div>
+          </div>
+          <p class="muted" id="dns-res-anchors"></p>
+          <button class="primary" type="submit">Save resolver</button>
+        </form>
+        <p class="message" id="dns-resolver-message" role="status" aria-live="polite"></p>
+      </div>
+      <div class="panel settings-section" id="dns-firewall" data-settings-panel aria-labelledby="dns-heading-firewall" hidden>
+        <div class="section-head">
+          <div>
+            <h2 id="dns-heading-firewall" tabindex="-1">DNS Firewall</h2>
+            <p class="muted">Rules run by priority (lowest first); the first match wins. Match <code>example.com</code> (exact), <code>*.example.com</code> (domain and subdomains), <code>*</code> (everything) or <code>regex:^ads[0-9]*\.</code>. <em>Allow</em> skips the malicious blocklist.</p>
+          </div>
+          <button class="primary" type="button" id="dns-fw-add">＋ Add rule</button>
+        </div>
+        <p class="message" id="dns-fw-page-message" role="status" aria-live="polite"></p>
+        <div class="table-wrap"><table id="dns-fw-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="dns-blocklist" data-settings-panel aria-labelledby="dns-heading-blocklist" hidden>
+        <h2 id="dns-heading-blocklist" tabindex="-1">Malicious domain blocking</h2>
+        <p class="muted" id="dns-bl-summary"></p>
+        <form id="dns-blocklist-form" class="dns-sec-form">
+          <label><input id="dns-bl-enabled" type="checkbox"> Block malicious domains</label>
+          <div class="form-grid">
+            <div class="form-field"><label for="dns-bl-response">Blocked answer</label><select id="dns-bl-response"><option value="nxdomain">NXDOMAIN · name does not exist</option><option value="sinkhole">Sinkhole · 0.0.0.0 / ::</option></select></div>
+            <div class="form-field"><label for="dns-bl-hours">Refresh every · hours</label><input id="dns-bl-hours" type="number" min="1" max="168"></div>
+          </div>
+          <div class="form-actions row-actions">
+            <button class="primary" type="submit">Save blocking</button>
+            <button class="secondary" type="button" id="dns-bl-refresh">Refresh feeds now</button>
+          </div>
+        </form>
+        <p class="message" id="dns-blocklist-message" role="status" aria-live="polite"></p>
+        <div class="section-head">
+          <div><h3>Threat feeds</h3></div>
+          <button class="primary" type="button" id="dns-feed-add">＋ Add feed</button>
+        </div>
+        <div class="table-wrap"><table id="dns-bl-feeds"></table></div>
+        <div class="section-head">
+          <div><h3>Custom domains</h3><p class="muted">Subdomains are covered too. Allow entries always win over feeds and block entries.</p></div>
+          <button class="primary" type="button" id="dns-entry-add">＋ Add domain</button>
+        </div>
+        <div class="table-wrap"><table id="dns-bl-entries"></table></div>
+      </div>
+      <div class="panel settings-section" id="dns-protection" data-settings-panel aria-labelledby="dns-heading-protection" hidden>
+        <h2 id="dns-heading-protection" tabindex="-1">Rate limiting &amp; DDoS protection</h2>
+        <p class="muted">Clients are grouped by network prefix. Over the limit, queries are dropped or "slipped" (every Nth gets an empty truncated reply so real resolvers retry over TCP). Response Rate Limiting caps identical answers, including random-subdomain NXDOMAIN floods. Repeat offenders are banned.</p>
+        <form id="dns-protection-form" class="dns-sec-form">
+          <label><input id="dns-rl-enabled" type="checkbox"> Per-client rate limiting</label>
+          <div class="form-grid">
+            <div class="form-field"><label for="dns-rl-qps">Queries/second per client</label><input id="dns-rl-qps" type="number" min="1"></div>
+            <div class="form-field"><label for="dns-rl-burst">Burst</label><input id="dns-rl-burst" type="number" min="1"></div>
+            <div class="form-field"><label for="dns-rl-v4">IPv4 prefix</label><input id="dns-rl-v4" type="number" min="8" max="32"></div>
+            <div class="form-field"><label for="dns-rl-v6">IPv6 prefix</label><input id="dns-rl-v6" type="number" min="16" max="128"></div>
+            <div class="form-field"><label for="dns-rl-action">Over limit</label><select id="dns-rl-action"><option value="slip">Slip · TC=1 every Nth</option><option value="drop">Drop</option></select></div>
+            <div class="form-field"><label for="dns-rl-slip">Slip ratio · N</label><input id="dns-rl-slip" type="number" min="0" max="10"></div>
+          </div>
+          <label><input id="dns-dd-enabled" type="checkbox"> DDoS protection</label>
+          <label><input id="dns-dd-any" type="checkbox"> Minimal answer for ANY (RFC 8482)</label>
+          <div class="form-grid">
+            <div class="form-field"><label for="dns-dd-global">Global queries/second</label><input id="dns-dd-global" type="number" min="10"></div>
+            <div class="form-field"><label for="dns-dd-rrl">Identical answers/second (RRL)</label><input id="dns-dd-rrl" type="number" min="1"></div>
+            <div class="form-field"><label for="dns-dd-udp">UDP size without EDNS</label><input id="dns-dd-udp" type="number" min="512" max="4096"></div>
+            <div class="form-field"><label for="dns-dd-workers">Concurrent UDP queries</label><input id="dns-dd-workers" type="number" min="8"></div>
+            <div class="form-field"><label for="dns-dd-banafter">Ban after · violations/min</label><input id="dns-dd-banafter" type="number" min="1"></div>
+            <div class="form-field"><label for="dns-dd-banmin">Ban length · minutes</label><input id="dns-dd-banmin" type="number" min="1" max="1440"></div>
+            <div class="form-field"><label for="dns-dd-tcpmax">TCP connections</label><input id="dns-dd-tcpmax" type="number" min="4"></div>
+            <div class="form-field"><label for="dns-dd-tcpip">TCP per client</label><input id="dns-dd-tcpip" type="number" min="1"></div>
+            <div class="form-field"><label for="dns-dd-tcpidle">TCP idle · seconds</label><input id="dns-dd-tcpidle" type="number" min="1" max="120"></div>
+          </div>
+          <button class="primary" type="submit">Save protection</button>
+        </form>
+        <p class="message" id="dns-protection-message" role="status" aria-live="polite"></p>
+        <h3>Banned clients</h3>
+        <div class="table-wrap"><table id="dns-ban-table"></table></div>
+      </div>
+      <div class="panel settings-section" id="dns-activity" data-settings-panel aria-labelledby="dns-heading-activity" hidden>
+        <h2 id="dns-heading-activity" tabindex="-1">Security activity</h2>
+        <p class="muted">Counters since the controller started. Refreshes every 10 seconds.</p>
+        <div class="database-stats" id="dns-activity-stats"></div>
+        <h3>Recent blocked and limited queries</h3>
+        <div class="table-wrap"><table id="dns-event-table"></table></div>
+      </div>
       <div class="panel settings-section" id="dns-certificates" data-settings-panel aria-labelledby="dns-heading-certificates" hidden>
         <h2 id="dns-heading-certificates" tabindex="-1">Certificates</h2>
-        <p id="dns-cert-note" class="muted">Point the domain A/AAAA at this controller, open TCP 80 for HTTP-01, choose an ALB or managed app, enter the hostname, then request a certificate. New domains are attached to the resource automatically. Set <code>CLOFIX_ACME_EMAIL</code> on the controller. TLS is served on <code>:443</code>.</p>
-        <p class="message" id="dns-cert-status" role="status"></p>
         <div class="form-block">
+          <h3>CloFix internal CA</h3>
+          <a class="secondary" id="dns-ca-download" href="/api/dns/ca.crt" download>Download CloFix internal CA</a>
+        </div>
+        <div class="form-block">
+          <h3>Let's Encrypt</h3>
+          <form id="dns-acme-form">
+            <div class="form-grid">
+              <div class="form-field"><label for="dns-acme-email">Account email</label><input id="dns-acme-email" type="email" maxlength="254" placeholder="ops@example.com" autocomplete="email"><small class="muted" id="dns-acme-email-hint"></small></div>
+              <div class="form-field"><label for="dns-acme-env">Environment</label><select id="dns-acme-env"><option value="production">Production</option><option value="staging">Staging</option></select></div>
+              <div class="form-field"><label for="dns-acme-days">Renew before expiry (days)</label><input id="dns-acme-days" type="number" min="1" max="60" value="30"></div>
+              <div class="form-field"><label><input id="dns-acme-auto" type="checkbox" checked> Auto renew</label></div>
+            </div>
+            <div class="form-actions row-actions"><button class="primary" id="dns-acme-save" type="submit">Save</button></div>
+          </form>
+          <p class="message" id="dns-acme-message" role="status" aria-live="polite"></p>
+        </div>
+        <div class="form-block">
+          <h3>Request a certificate</h3>
           <form id="dns-cert-form">
             <div class="form-grid">
-              <div class="form-field"><label for="dns-cert-target">Target</label><select id="dns-cert-target"><option value="alb">ALB · HTTP/HTTPS</option><option value="managed-app">Managed app</option><option value="docker">Docker app</option></select></div>
+              <div class="form-field"><label for="dns-cert-target">Target</label><select id="dns-cert-target"><option value="vps">VPS</option><option value="docker">Docker app</option><option value="cks">CKS</option><option value="managed-app">Managed app</option><option value="alb">ALB</option></select></div>
               <div class="form-field"><label for="dns-cert-resource">Resource</label><select id="dns-cert-resource" required></select></div>
-              <div class="form-field form-span"><label for="dns-cert-domain">Domain</label><input id="dns-cert-domain" list="dns-cert-domain-list" required maxlength="253" placeholder="app.example.com" autocomplete="off"><datalist id="dns-cert-domain-list"></datalist><small class="muted">Pick an existing hostname or type a new one to attach.</small></div>
+              <div class="form-field"><label for="dns-cert-issuer">Issuer</label><select id="dns-cert-issuer"><option value="auto">Auto</option><option value="letsencrypt">Let's Encrypt</option><option value="internal">CloFix internal CA</option></select></div>
+              <div class="form-field"><label for="dns-cert-port">Backend port (optional)</label><input id="dns-cert-port" type="number" min="1" max="65535" inputmode="numeric"></div>
+              <div class="form-field form-span"><label for="dns-cert-domain">Domain</label><input id="dns-cert-domain" list="dns-cert-domain-list" required maxlength="253" placeholder="shop.clofix.internal" autocomplete="off"><datalist id="dns-cert-domain-list"></datalist></div>
             </div>
             <div class="form-actions row-actions">
               <button class="primary" id="dns-cert-save" type="submit">Request certificate</button>
-              <a class="secondary" href="/load-balancers">Open load balancers</a>
-              <a class="secondary" href="/services">Open managed apps</a>
             </div>
           </form>
           <p class="message" id="dns-cert-message" role="status" aria-live="polite"></p>
         </div>
         <div class="table-wrap"><table id="dns-cert-table" data-inline-actions></table></div>
       </div>
-      <div class="panel settings-section" id="dns-zonefile" data-settings-panel aria-labelledby="dns-heading-zonefile" hidden>
-        <h2 id="dns-heading-zonefile" tabindex="-1">Zone file</h2>
-        <p>Download a BIND-style export. The live zone is also served on UDP/TCP 53 at 127.0.0.1.</p>
-        <button class="primary" id="dns-zonefile-download" type="button">Download zone file</button>
-        <p class="message" id="dns-zonefile-message" role="status" aria-live="polite"></p>
-        <pre id="dns-zonefile-view" class="log-view"></pre>
-      </div>
     </div>
   </div>
 </section>
+
+<dialog class="terminal-dialog form-dialog" id="dns-domain-dialog" aria-labelledby="dns-domain-title">
+  <form id="dns-domain-form">
+    <div class="section-head"><div><h2 id="dns-domain-title">Add domain</h2></div><button class="secondary" id="dns-domain-close" type="button">Close</button></div>
+    <div class="form-grid">
+      <div class="form-field form-span"><label for="dns-domain-name">Domain</label><input id="dns-domain-name" maxlength="253" required placeholder="example.com" autocomplete="off"></div>
+      <div class="form-field form-span" id="dns-domain-mirror-field"><label><input id="dns-domain-mirror" type="checkbox" checked> Add all CloFix names</label><small class="muted" id="dns-domain-mirror-hint"></small></div>
+    </div>
+    <div class="form-actions row-actions"><button class="primary" id="dns-domain-save" type="submit">Add domain</button></div>
+    <p class="message" id="dns-domain-dialog-message" role="status" aria-live="polite"></p>
+  </form>
+</dialog>
 
 <dialog class="terminal-dialog form-dialog" id="dns-record-dialog" aria-labelledby="dns-record-title">
   <form id="dns-record-form">
@@ -84,17 +218,84 @@
     <div class="form-grid">
       <div class="form-field"><label for="dns-record-resource">Target</label><select id="dns-record-resource"><option value="manual">Manual address</option><option value="vps">FileVPS</option><option value="lb">Load balancer</option><option value="cks">CKS cluster</option><option value="db">Database</option><option value="app">Managed app</option><option value="docker">Docker app</option><option value="worker">Worker</option></select></div>
       <div class="form-field"><label for="dns-record-target">Service</label><select id="dns-record-target"></select></div>
-      <div class="form-field"><label for="dns-record-name">Name</label><input id="dns-record-name" maxlength="253" required placeholder="www or host.clofix.internal"></div>
+      <div class="form-field"><label for="dns-record-zone">Domain</label><select id="dns-record-zone"></select></div>
+      <div class="form-field"><label for="dns-record-name">Name</label><input id="dns-record-name" maxlength="253" required placeholder="www or @"><small class="muted" id="dns-record-fqdn"></small></div>
       <div class="form-field"><label id="dns-record-port-label" for="dns-record-port">Port</label><select id="dns-record-port-map" hidden></select><input id="dns-record-port" type="number" min="0" max="65535" value="0" placeholder="22, 80, 3306"></div>
-      <div class="form-field"><label for="dns-record-type">Type</label><select id="dns-record-type"><option value="A">A</option><option value="AAAA">AAAA</option><option value="CNAME">CNAME</option><option value="TXT">TXT</option></select></div>
-      <div class="form-field"><label for="dns-record-value">Value</label><input id="dns-record-value" maxlength="255"></div>
+      <div class="form-field"><label for="dns-record-type">Type</label><select id="dns-record-type"><option value="A">A · IPv4 address</option><option value="AAAA">AAAA · IPv6 address</option><option value="CNAME">CNAME · alias</option><option value="TXT">TXT · text</option><option value="MX">MX · mail server</option><option value="SRV">SRV · service</option><option value="CAA">CAA · certificate authority</option><option value="NS">NS · nameserver</option><option value="PTR">PTR · reverse name</option></select></div>
+      <div class="form-field"><label for="dns-record-value">Value</label><input id="dns-record-value" maxlength="255"><small id="dns-record-value-hint" class="muted"></small></div>
       <div class="form-field"><label for="dns-record-ttl">TTL</label><input id="dns-record-ttl" type="number" min="30" max="86400" value="60"></div>
       <div class="form-field form-span"><label for="dns-record-description">Description · optional</label><input id="dns-record-description" maxlength="160"></div>
     </div>
+    <details id="dns-record-failover-block">
+      <summary>Health check &amp; failover · optional</summary>
+      <label><input id="dns-record-failover-on" type="checkbox"> Turn on health check &amp; failover for this record</label>
+      <div class="form-grid" id="dns-record-failover-fields">
+        <div class="form-field"><label for="dns-record-role">Role</label><select id="dns-record-role"><option value="primary">Primary · answered while healthy</option><option value="secondary">Secondary · answered when primaries are down</option></select></div>
+        <div class="form-field"><label for="dns-record-check">Check</label><select id="dns-record-check"><option value="tcp">TCP connect</option><option value="http">HTTP 2xx/3xx</option><option value="https">HTTPS 2xx/3xx</option><option value="">None (secondary only)</option></select></div>
+        <div class="form-field"><label for="dns-record-check-port">Check port · 0 = record port</label><input id="dns-record-check-port" type="number" min="0" max="65535" value="0"></div>
+        <div class="form-field"><label for="dns-record-check-path">HTTP path</label><input id="dns-record-check-path" maxlength="200" placeholder="/health"></div>
+        <div class="form-field"><label for="dns-record-check-interval">Interval · seconds</label><input id="dns-record-check-interval" type="number" min="5" max="3600" value="10"></div>
+        <div class="form-field"><label for="dns-record-check-fall">Down after · failures</label><input id="dns-record-check-fall" type="number" min="1" max="10" value="3"></div>
+        <div class="form-field"><label for="dns-record-check-rise">Up after · passes</label><input id="dns-record-check-rise" type="number" min="1" max="10" value="2"></div>
+        <div class="form-field"><label for="dns-record-pool">Pool · optional</label><input id="dns-record-pool" maxlength="63" placeholder="default"></div>
+      </div>
+      <p class="muted">Add the primary first, then a secondary with the same name and type. Leave this off for a normal record.</p>
+    </details>
     <p class="message" id="dns-record-message" role="status" aria-live="polite"></p>
     <div class="form-actions row-actions">
       <button class="primary" id="dns-record-save" type="submit">Add record</button>
       <button class="secondary" id="dns-record-cancel" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="terminal-dialog form-dialog" id="dns-entry-dialog" aria-labelledby="dns-entry-title">
+  <form id="dns-entry-form">
+    <div class="section-head"><div><h2 id="dns-entry-title">Add domain</h2></div><button class="secondary" id="dns-entry-close" type="button">Close</button></div>
+    <input id="dns-entry-id" type="hidden">
+    <div class="form-grid">
+      <div class="form-field form-span"><label for="dns-entry-domain">Domain</label><input id="dns-entry-domain" maxlength="253" required placeholder="bad.example" autocomplete="off"></div>
+      <div class="form-field"><label for="dns-entry-action">Action</label><select id="dns-entry-action"><option value="block">Block</option><option value="allow">Allow · always wins</option></select></div>
+      <div class="form-field"><label for="dns-entry-note">Note · optional</label><input id="dns-entry-note" maxlength="160" placeholder="Phishing reported by SOC"></div>
+    </div>
+    <label><input id="dns-entry-enabled" type="checkbox" checked> Active</label>
+    <p class="message" id="dns-entry-message" role="status" aria-live="polite"></p>
+    <div class="form-actions row-actions"><button class="primary" id="dns-entry-save" type="submit">Add domain</button></div>
+  </form>
+</dialog>
+
+<dialog class="terminal-dialog form-dialog" id="dns-feed-dialog" aria-labelledby="dns-feed-title">
+  <form id="dns-feed-form">
+    <div class="section-head"><div><h2 id="dns-feed-title">Add feed</h2></div><button class="secondary" id="dns-feed-close" type="button">Close</button></div>
+    <input id="dns-feed-id" type="hidden">
+    <div class="form-grid">
+      <div class="form-field"><label for="dns-feed-name">Name · optional</label><input id="dns-feed-name" maxlength="80" placeholder="My threat feed"></div>
+      <div class="form-field form-span"><label for="dns-feed-url">Feed URL · hosts file or domain list</label><input id="dns-feed-url" type="url" maxlength="500" required placeholder="https://example.org/hosts.txt"></div>
+    </div>
+    <label><input id="dns-feed-enabled" type="checkbox" checked> Active</label>
+    <p class="message" id="dns-feed-message" role="status" aria-live="polite"></p>
+    <div class="form-actions row-actions"><button class="primary" id="dns-feed-save" type="submit">Add feed</button></div>
+  </form>
+</dialog>
+
+<dialog class="terminal-dialog form-dialog" id="dns-fw-dialog" aria-labelledby="dns-fw-title">
+  <form id="dns-fw-form">
+    <div class="section-head"><div><h2 id="dns-fw-title">Add firewall rule</h2></div><button class="secondary" id="dns-fw-close" type="button">Close</button></div>
+    <input id="dns-fw-id" type="hidden">
+    <div class="form-grid">
+      <div class="form-field"><label for="dns-fw-name">Name · optional</label><input id="dns-fw-name" maxlength="80" placeholder="Block ad networks"></div>
+      <div class="form-field"><label for="dns-fw-priority">Priority · lower runs first</label><input id="dns-fw-priority" type="number" value="100"></div>
+      <div class="form-field form-span"><label for="dns-fw-match">Match</label><input id="dns-fw-match" required maxlength="500" placeholder="*.example.com · example.com · * · regex:^ads\."></div>
+      <div class="form-field"><label for="dns-fw-action">Action</label><select id="dns-fw-action"><option value="block">Block · NXDOMAIN</option><option value="refuse">Refuse · REFUSED</option><option value="drop">Drop · no answer</option><option value="redirect">Redirect</option><option value="allow">Allow · skip blocklist</option></select></div>
+      <div class="form-field"><label for="dns-fw-redirect">Redirect to · IP or hostname</label><input id="dns-fw-redirect" maxlength="253" placeholder="192.0.2.10 or warn.clofix.internal"></div>
+      <div class="form-field"><label for="dns-fw-qtypes">Query types · optional</label><input id="dns-fw-qtypes" maxlength="200" placeholder="A, AAAA, TXT"></div>
+      <div class="form-field"><label for="dns-fw-clients">Clients · optional CIDRs</label><input id="dns-fw-clients" maxlength="1000" placeholder="10.231.0.0/16"></div>
+    </div>
+    <label><input id="dns-fw-enabled" type="checkbox" checked> Enabled</label>
+    <p class="message" id="dns-fw-message" role="status" aria-live="polite"></p>
+    <div class="form-actions row-actions">
+      <button class="primary" id="dns-fw-save" type="submit">Add rule</button>
+      <button class="secondary" id="dns-fw-cancel" type="button">Cancel</button>
     </div>
   </form>
 </dialog>

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -82,6 +83,13 @@ func (e *Engine) ConnectXAttach(instanceID, relayURL, relaySSH, hostKeyB64, rela
 	}
 	args = append(args, "--mount", "--uts", "--ipc", "--net", "--pid", "--", "/bin/bash", "-lc", shell)
 	cmd := exec.Command("nsenter", args...)
+	cgf, err := e.CG.Open(instanceID)
+	if err != nil {
+		return fmt.Errorf("guest cgroup: %w", err)
+	}
+	defer cgf.Close()
+	// Terminal work must count against the VPS RAM/CPU limits (and its cpuset for nproc).
+	cmd.SysProcAttr = &syscall.SysProcAttr{CgroupFD: int(cgf.Fd()), UseCgroupFD: true}
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=" + home,

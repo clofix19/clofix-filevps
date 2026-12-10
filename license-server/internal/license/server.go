@@ -310,6 +310,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /licenses", serveFile("web/licenses.html", "text/html; charset=utf-8"))
 	mux.HandleFunc("GET /common.css", serveFile("web/common.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /common.js", serveFile("web/common.js", "application/javascript; charset=utf-8"))
+	mux.HandleFunc("GET /password-toggle.js", serveFile("web/password-toggle.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /clofix-logo.png", serveFile("web/clofix-logo.png", "image/png"))
 	mux.HandleFunc("GET /clofix-mark.svg", serveFile("web/clofix-mark.svg", "image/svg+xml; charset=utf-8"))
 	mux.HandleFunc("POST /api/login", s.loginAuth)

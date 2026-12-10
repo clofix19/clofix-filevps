@@ -46,16 +46,37 @@ Archives live under the worker Docker product state dir (`…/docker-product/bac
 | Applications | create (image/compose/git/quickapp), redeploy, rollback, delete; webhook `POST /hooks/docker/{id}` |
 | Networks / volumes | create/list/delete (volume delete protection) |
 | Deployments / metrics | job timeline, container metrics snapshot |
-| Security | posture + optional Trivy scan |
+| Security | hardening defaults (`PUT /api/docker/security/hardening` `{"no_privileged":false,...}`, platform admin only; tenant isolation is always enforced); posture; `POST /api/docker/security/scan` `{image}` queues a Trivy scan; `GET /api/docker/security` lists the last 20 scans with severity counts; `GET /api/docker/security/scans/{id}` returns findings |
 | Backups | `GET/POST /api/docker/backups`, `POST /api/docker/backups/{id}/restore` (`redeploy?: bool`), `DELETE /api/docker/backups/{id}` |
 | Registries | create/list/delete (password write-only) |
+
+## Hardening defaults
+
+Docker → Security → Hardening defaults. Platform admins can switch each control; changes apply to containers and Compose apps created or redeployed afterwards.
+
+| Control | Default | What it does |
+|---|---|---|
+| No privileged containers | on | Blocks `privileged`, and in Compose also `pid`/`ipc`/`uts`/`userns_mode: host`, `devices:` and `unconfined` seccomp/AppArmor |
+| No host network mode | on | Blocks host networking |
+| No docker.sock mounts | on | Blocks mounting the Docker socket |
+| Drop all Linux capabilities | on | `--cap-drop ALL` plus a small allow-list; blocks Compose `cap_add:` |
+| No new privileges | on | `no-new-privileges` |
+| No host path mounts | on | Only CloFix/named volumes; blocks binds such as `/etc:/x` (Compose `./relative` paths stay allowed) |
+| Process limit | on | `--pids-limit 1024` per container |
+| Log rotation | on | `--log-opt max-size=10m --log-opt max-file=3` |
+| No swap beyond the memory limit | on | `--memory-swap` equal to the memory limit |
+| Read-only root filesystem | off (opt-in) | `--read-only` with a writable `/tmp` for every new container |
+| Pinned image tags only | off (opt-in) | Rejects `:latest` and untagged images (containers and Compose `image:` lines) |
+| Tenant isolation | always on | Cannot be disabled |
+
+The process limit, log rotation, swap and read-only controls apply to containers deployed by CloFix; Compose apps are checked against the file rules only.
 
 ## Production limitations (honest)
 
 - Shared kernel with the worker host - not a hypervisor VM
 - No automatic cross-worker live migration of containers
 - Zero-downtime requires multi-replica + routed front door; single-container restart is disruptive
-- Vulnerability scanning requires a configured scanner binary (e.g. Trivy) on the worker; the API reports unavailable when missing
+- Vulnerability scanning uses Trivy on the worker. The Compose worker image includes Trivy 0.62.1; package-installed workers need `trivy` on `PATH`, otherwise the scan shows **Scanner missing**. The first scan downloads the vulnerability database (cached under `docker-product/trivy-cache` in the worker state directory) and needs Internet access. Results list the 300 most severe findings; counts always cover all of them
 - Nested Docker / Docker-in-FileVPS is out of v1
 - Engine install/upgrade is **admin-authorized** package management on Ubuntu/Debian workers only
 

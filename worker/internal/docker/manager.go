@@ -260,13 +260,13 @@ func (m *Manager) Run(ctx context.Context, op dock.Operation) {
 			err = fmt.Errorf("container spec required")
 			break
 		}
-		if err = op.Container.Validate(); err != nil {
+		if err = op.Container.ValidateWith(dock.HardeningOf(op)); err != nil {
 			break
 		}
 		if op.Action == "container-recreate" {
 			_, _ = m.run(ctx, "rm", "-f", labelName(op.Container.ID))
 		}
-		container, err = m.createContainer(ctx, *op.Container)
+		container, err = m.createContainer(ctx, *op.Container, dock.HardeningOf(op))
 	case "container-start":
 		_, err = m.run(ctx, "start", labelName(idOr(op)))
 		container = m.inspectContainer(ctx, labelName(idOr(op)))
@@ -462,7 +462,7 @@ func (m *Manager) pullImage(ctx context.Context, ref string, reg *dock.RegistryA
 	return m.run(ctx, "pull", ref)
 }
 
-func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec) (*dock.ContainerInfo, error) {
+func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec, h dock.Hardening) (*dock.ContainerInfo, error) {
 	if _, err := m.pullImage(ctx, spec.ImageRef(), nil); err != nil {
 		// continue if already present
 		if !strings.Contains(err.Error(), "not found") {
@@ -476,16 +476,35 @@ func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec) 
 		"--label", "clofix.owner=" + spec.Owner,
 		"--memory", fmt.Sprintf("%dm", spec.RAMMB),
 		"--cpus", fmt.Sprintf("%.3f", spec.CPU),
-		"--security-opt", "no-new-privileges:true",
-		"--cap-drop", "ALL",
-		"--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "DAC_OVERRIDE", "--cap-add", "NET_BIND_SERVICE",
+	}
+	if !h.AllowNewPrivileges {
+		args = append(args, "--security-opt", "no-new-privileges:true")
+	}
+	if !h.KeepCapabilities && !(spec.Privileged && h.AllowPrivileged) {
+		args = append(args, "--cap-drop", "ALL",
+			"--cap-add", "CHOWN", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "DAC_OVERRIDE", "--cap-add", "NET_BIND_SERVICE")
+	}
+	if spec.Privileged && h.AllowPrivileged {
+		args = append(args, "--privileged")
+	}
+	if spec.HostNetwork && h.AllowHostNetwork {
+		args = append(args, "--network", "host")
+	}
+	if !h.NoPIDsLimit {
+		args = append(args, "--pids-limit", strconv.Itoa(dock.HardeningPIDsLimit))
+	}
+	if !h.NoLogLimits {
+		args = append(args, "--log-opt", "max-size=10m", "--log-opt", "max-file=3")
+	}
+	if !h.AllowSwap {
+		args = append(args, "--memory-swap", fmt.Sprintf("%dm", spec.RAMMB))
 	}
 	rp := spec.RestartPolicy
 	if rp == "" {
 		rp = "unless-stopped"
 	}
 	args = append(args, "--restart", rp)
-	if spec.ReadOnlyRoot {
+	if spec.ReadOnlyRoot || h.ForceReadOnlyRoot {
 		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m")
 	}
 	if spec.User != "" {
@@ -504,6 +523,9 @@ func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec) 
 		args = append(args, "--label", k+"="+v)
 	}
 	for _, p := range spec.Ports {
+		if spec.HostNetwork && h.AllowHostNetwork {
+			break
+		}
 		proto := p.Protocol
 		if proto == "" {
 			proto = "tcp"
@@ -521,8 +543,14 @@ func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec) 
 		} else if v.Name != "" && src == "" {
 			src = v.Name
 		}
-		if src == "" || v.Target == "" || strings.Contains(src, "..") || strings.HasPrefix(v.Target, "/var/run") {
+		if src == "" || v.Target == "" || strings.Contains(src, "..") {
 			return nil, fmt.Errorf("invalid volume mount")
+		}
+		if strings.HasPrefix(v.Target, "/var/run") && !(h.AllowDockerSocket && strings.Contains(src, "docker.sock")) {
+			return nil, fmt.Errorf("invalid volume mount")
+		}
+		if strings.Contains(src, "docker.sock") && !h.AllowDockerSocket {
+			return nil, fmt.Errorf("docker.sock mounts are blocked by Docker → Security → Hardening defaults")
 		}
 		mode := "rw"
 		if v.ReadOnly {
@@ -531,6 +559,9 @@ func (m *Manager) createContainer(ctx context.Context, spec dock.ContainerSpec) 
 		args = append(args, "-v", src+":"+v.Target+":"+mode)
 	}
 	for _, n := range spec.Networks {
+		if spec.HostNetwork && h.AllowHostNetwork {
+			break
+		}
 		args = append(args, "--network", n)
 	}
 	if spec.Health != nil && len(spec.Health.Test) > 0 {
@@ -916,7 +947,7 @@ func (m *Manager) compose(ctx context.Context, op dock.Operation, args ...string
 	if op.Compose == nil || strings.TrimSpace(op.Compose.YAML) == "" {
 		return "", fmt.Errorf("compose yaml required")
 	}
-	if err := validateComposeYAML(op.Compose.YAML); err != nil {
+	if err := validateComposeYAML(op.Compose.YAML, dock.HardeningOf(op)); err != nil {
 		return "", err
 	}
 	dir := filepath.Join(m.stateDir, "compose", op.Compose.ID)
@@ -935,12 +966,9 @@ func (m *Manager) compose(ctx context.Context, op dock.Operation, args ...string
 	return m.run(ctx, cmdArgs...)
 }
 
-func validateComposeYAML(yaml string) error {
-	lower := strings.ToLower(yaml)
-	for _, bad := range []string{"privileged: true", "privileged:true", "network_mode: host", "network_mode:host", "/var/run/docker.sock", "pid: host", "pid:host"} {
-		if strings.Contains(lower, bad) {
-			return fmt.Errorf("compose security policy rejected: %s", bad)
-		}
+func validateComposeYAML(yaml string, h dock.Hardening) error {
+	if bad := dock.ComposePolicyViolation(yaml, h); bad != "" {
+		return fmt.Errorf("compose security policy rejected: %s", bad)
 	}
 	if len(yaml) > 1<<20 {
 		return fmt.Errorf("compose yaml too large")
@@ -1042,7 +1070,7 @@ func (m *Manager) gitCompose(ctx context.Context, op dock.Operation) (string, an
 	if err != nil {
 		return bout, nil, err
 	}
-	if err := validateComposeYAML(string(raw)); err != nil {
+	if err := validateComposeYAML(string(raw), dock.HardeningOf(op)); err != nil {
 		return bout, nil, err
 	}
 	project := ""
@@ -1123,25 +1151,14 @@ func (m *Manager) volumeBackupDelete(ctx context.Context, op dock.Operation) (st
 	return "removed " + path + "\n", nil
 }
 
-func (m *Manager) securityScan(ctx context.Context, image string) (string, any, error) {
-	if image == "" {
-		return "", nil, fmt.Errorf("image required")
-	}
-	if _, err := exec.LookPath("trivy"); err != nil {
-		return "", map[string]any{"status": "unavailable", "reason": "trivy not installed on worker"}, nil
-	}
-	// Prefer local trivy binary (no docker.sock mount for the scanner itself).
-	c := exec.CommandContext(ctx, "trivy", "image", "--quiet", "--format", "json", image)
-	c.Env = m.dockerEnv()
-	var stdout, stderr bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, &stderr
-	if err := c.Run(); err != nil {
-		return stderr.String(), nil, fmt.Errorf("scan failed")
-	}
-	var data any
-	_ = json.Unmarshal(stdout.Bytes(), &data)
-	return "", data, nil
-}
+// wafProxyHostHeaderEnv forwards the client Host header with its port. The CRS image
+// default ($host) drops the port, so apps whose site URL includes one (WordPress on
+// localhost:27000) redirect to themselves forever.
+const wafProxyHostHeaderEnv = "PROXY_HOST_HEADER=$http_host"
+
+// wafForwardedProtoEnv keeps the scheme set by the controller's HTTPS listener; the image
+// default ($scheme) would always say http. Empty on direct hits, so nginx omits the header.
+const wafForwardedProtoEnv = "NGINX_X_FORWARDED_PROTO=$http_x_forwarded_proto"
 
 func wafProxyName(targetID string) string { return "clofix-waf-" + targetID }
 
@@ -1629,9 +1646,10 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 	inner := *op.Container
 	inner.Ports = nil
 	inner.Networks = []string{"clofix-waf"}
+	inner.HostNetwork = false
 	_, _ = m.run(ctx, "rm", "-f", proxy)
 	_, _ = m.run(ctx, "rm", "-f", target)
-	ci, err := m.createContainer(ctx, inner)
+	ci, err := m.createContainer(ctx, inner, dock.HardeningOf(op))
 	if err != nil {
 		return logs.String(), fmt.Errorf("recreate app behind WAF: %w", err)
 	}
@@ -1657,6 +1675,8 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 		"--network", "clofix-waf",
 		"--restart", "unless-stopped",
 		"-e", "BACKEND="+backend,
+		"-e", wafProxyHostHeaderEnv,
+		"-e", wafForwardedProtoEnv,
 		"-e", "PORT=8080",
 		"-e", "MODSEC_RULE_ENGINE=On",
 		"-e", "BLOCKING_PARANOIA=1",
@@ -1675,7 +1695,7 @@ func (m *Manager) wafEnable(ctx context.Context, op dock.Operation) (string, err
 	if err != nil {
 		// Best-effort restore original publishes if WAF fails to start.
 		_, _ = m.run(ctx, "rm", "-f", target)
-		_, _ = m.createContainer(ctx, *op.Container)
+		_, _ = m.createContainer(ctx, *op.Container, dock.HardeningOf(op))
 		_, _ = m.run(ctx, "start", target)
 		return logs.String(), err
 	}
@@ -1702,7 +1722,7 @@ func (m *Manager) wafDisable(ctx context.Context, op dock.Operation) (string, er
 		logs.WriteString("removed waf proxy\n")
 	}
 	_, _ = m.run(ctx, "rm", "-f", target)
-	if _, err := m.createContainer(ctx, *op.Container); err != nil {
+	if _, err := m.createContainer(ctx, *op.Container, dock.HardeningOf(op)); err != nil {
 		return logs.String(), err
 	}
 	if _, err := m.run(ctx, "start", target); err != nil {
@@ -1842,6 +1862,8 @@ func (m *Manager) wafEnableVPS(ctx context.Context, op dock.Operation) (string, 
 		"--label", "clofix.waf_for=" + op.WAFTargetID,
 		"--label", wafEngineLabel(engine),
 		"-e", "BACKEND="+op.WAFBackend,
+		"-e", wafProxyHostHeaderEnv,
+		"-e", wafForwardedProtoEnv,
 		"-e", fmt.Sprintf("PORT=%d", listen),
 		"-e", "MODSEC_RULE_ENGINE=On",
 		"-e", "BLOCKING_PARANOIA=1",

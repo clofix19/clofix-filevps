@@ -16,7 +16,7 @@ Logical vRAM overcommit relies on demand paging + cgroup limits + reclaim. Patho
 
 ## Guest visibility
 
-Virtual ProcFS/SysFS overlays (bind mounts) cover `/proc/meminfo`, `/proc/cpuinfo`, `/proc/stat`, and `/sys/devices/system/cpu/` so `free`, `top`/`htop`, `nproc`, and `lscpu` report configured vRAM/vCPU with live cgroup-backed usage. See `VRESOURCE_GUEST_VISIBILITY.md`. Remaining `/proc` and `/sys` nodes are still shared-kernel views (not a full FUSE virtual filesystem).
+Virtual ProcFS/SysFS overlays (bind mounts) cover `/proc/meminfo`, `/proc/cpuinfo`, `/proc/stat`, and `/sys/devices/system/cpu/` so `free`, `top`/`htop`, and `lscpu` report configured vRAM/vCPU (`nproc` via the per-VPS cpuset) with live cgroup-backed usage. See `VRESOURCE_GUEST_VISIBILITY.md`. Remaining `/proc` and `/sys` nodes are still shared-kernel views (not a full FUSE virtual filesystem).
 
 ## Build gate
 
@@ -29,3 +29,13 @@ The VRE dashboard and `/api/vre/*` APIs are **CloFix platform admin only**. Acco
 ## CPU overcommit
 
 vCPU seats are logical quotas (`cpu.max` / weight). Burst and weight improve fairness but cannot create physical cores.
+
+Each VPS is also pinned with `cpuset.cpus` to `ceil(vCPU)` host CPUs so `nproc` matches the plan. VPSs that hash to the same CPU share it; with many small VPSs per host, fairness comes from `cpu.max`/weight, not from exclusive cores.
+
+## Kernel tuning scope
+
+Per-VPS kernel tuning is limited to network-namespace sysctls (see [vps-guest-runtime.md](vps-guest-runtime.md)). Host-wide knobs (`vm.swappiness`, `vm.dirty_*`, `fs.file-max`, `net.core.default_qdisc`, BBR module) are shared by all guests and are not set per VPS. BBR is only available when the host kernel provides `tcp_bbr`.
+
+## Reclaim of page cache
+
+Idle page cache stays charged to the VPS cgroup until pressure. The optimizer skips reclaim while host free RAM exceeds `host_free_skip_mb` (default 1024), by design, to keep caches warm.

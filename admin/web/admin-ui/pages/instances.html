@@ -6,6 +6,7 @@
           <a href="#instances-overview" data-settings-link aria-controls="instances-overview" aria-current="location" data-tone="cyan"><strong>Overview</strong><span>Usage cards and capacity charts</span></a>
           <a href="#instances-list" data-settings-link aria-controls="instances-list" data-tone="violet"><strong>Instances</strong><span>Search FileVPS and CKS nodes</span></a>
           <a href="#instances-keys" data-settings-link aria-controls="instances-keys" data-tone="amber"><strong>PEM keys</strong><span>Create and download SSH keys</span></a>
+          <a href="#instances-templates" data-settings-link aria-controls="instances-templates" data-tone="cyan"><strong>Launch templates</strong><span>Saved VPS configurations</span></a>
         </nav>
         <div class="settings-content">
           <div class="settings-section home-usage-bit" id="instances-overview" data-settings-panel aria-labelledby="instances-heading-overview">
@@ -138,6 +139,11 @@
           <div class="panel settings-section instances-list-panel" id="instances-list" data-settings-panel aria-labelledby="instances-heading-list" hidden>
             <div class="toolbar"><div><strong id="instances-heading-list">Instances</strong><div class="muted" style="font-size:11px;margin-top:3px">FileVPS guests and CKS nodes (EKS-style VPS groups) are listed together. CKS nodes run kubelet on dedicated workers, not FileVPS. Disk usage is measured from each FileVPS writable layer; CKS disk is the node allocation.</div></div><input class="field" id="instance-search" placeholder="Search FileVPS, CKS, EKS…"></div><div class="table-wrap instances-table-wrap"><table id="instances"></table></div>
           </div>
+          <div class="panel settings-section" id="instances-templates" data-settings-panel aria-labelledby="templates-heading" hidden>
+            <div class="section-head"><div><p class="eyebrow">Compute</p><h2 id="templates-heading" tabindex="-1">Launch templates</h2><p>Save a VPS configuration once and launch one or many VPS from it. Use <strong>Save as launch template</strong> on a VPS Automation tab, or create one here.</p></div><button class="primary" id="template-new" type="button">＋ New template</button></div>
+            <div class="table-wrap"><table id="templates-table"></table></div>
+            <p class="message" id="templates-message" role="status" aria-live="polite"></p>
+          </div>
           <div class="panel settings-section" id="instances-keys" data-settings-panel aria-labelledby="pem-keys-heading" hidden>
             <div class="section-head"><div><p class="eyebrow">Access</p><h2 id="pem-keys-heading" tabindex="-1">PEM keys</h2><p>Create or delete saved SSH public keys. Generate a key to download the private PEM once.</p></div></div>
             <div class="form-block">
@@ -153,6 +159,7 @@
     <dialog class="terminal-dialog form-dialog" id="create-vps-dialog" aria-labelledby="create-vps-title">
       <div class="section-head"><div><p class="eyebrow">VPS management</p><h2 id="create-vps-title">Create FileVPS</h2><p>Deploy a Linux VPS on an enrolled worker.</p></div><button class="secondary" id="create-vps-close" type="button">Close</button></div>
       <div class="form-grid">
+        <div class="form-field form-span" id="vps-template-wrap" hidden><label for="vps-template">Launch template</label><select id="vps-template"><option value="">None — fill in below</option></select><small class="muted">Prefills size, image, VPC, tags, protection and user data.</small></div>
         <div class="form-field form-span"><label for="vps-name">VPS name</label><input id="vps-name" maxlength="63" placeholder="web-prod" autocomplete="off" required><small class="muted">Required. Shown in the instances list and used as the guest hostname. Letters, digits, and hyphens.</small></div>
         <div class="form-field"><label for="img-preset">OS image</label><select id="img-preset"><option value="ubuntu:24.04">Ubuntu 24.04</option><option value="ubuntu:22.04">Ubuntu 22.04</option><option value="clofix-linux:1.0">CloFix Linux 1.0</option><option value="custom">Custom (name + version)</option></select></div>
         <div class="form-field" id="img-custom-wrap" hidden><label for="img">Image name</label><input id="img" value="ubuntu" placeholder="ubuntu or clofix-linux"></div>
@@ -172,6 +179,12 @@
         <div class="form-field"><label for="swap">Swap limit (MB)</label><input id="swap" type="number" value="512" min="0"><small class="muted">0 disables swap for this VPS.</small></div>
         <div class="form-field"><label for="wsel">Worker placement</label><select id="wsel"><option value="">Automatic placement</option></select></div>
         <div class="form-field"><label for="instance-vpc">VPC</label><select id="instance-vpc"><option value="vpc-default">Default VPC · 10.231.0.0/16</option></select></div>
+        <details class="form-field form-span"><summary class="muted" style="cursor:pointer">Tags, protection and user data (optional)</summary><div class="form-grid" style="margin-top:10px">
+          <div class="form-field form-span"><label for="vps-tags">Tags</label><textarea id="vps-tags" rows="2" placeholder="env=prod&#10;team=web"></textarea><small class="muted">One <code>key=value</code> per line.</small></div>
+          <div class="form-field"><label><input type="checkbox" id="vps-stop-protection"> Stop protection</label></div>
+          <div class="form-field"><label><input type="checkbox" id="vps-delete-protection"> Delete protection</label></div>
+          <div class="form-field form-span"><label for="vps-user-data">User data (first-boot script)</label><textarea id="vps-user-data" rows="5" spellcheck="false" placeholder="#!/bin/bash&#10;apt-get update &amp;&amp; apt-get install -y nginx"></textarea><small class="muted">Runs once as root inside the VPS on first boot. Output goes to <code>/var/log/clofix-user-data.log</code>. Needs Protection Mode off, so this VPS starts with Protection Mode off. Max 16 KiB.</small></div>
+        </div></details>
         <details class="form-field form-span"><summary class="muted" style="cursor:pointer">Custom image (optional)</summary><div class="form-grid" style="margin-top:10px"><div class="form-field"><label for="url">Image archive URL</label><input id="url" placeholder="https://…/rootfs.tar.gz"></div><div class="form-field"><label for="sha">SHA-256</label><input id="sha" placeholder="Archive checksum"></div></div></details>
       </div>
       <div class="inline-fields" style="margin-top:16px"><button class="primary" id="create" type="button">Create FileVPS</button><span id="create-message" class="message" role="status" aria-live="polite"></span></div><pre id="placement" class="code"></pre>

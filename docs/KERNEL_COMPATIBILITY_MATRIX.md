@@ -27,6 +27,20 @@ Status is assigned only after a successful runtime probe. Missing sysfs/proc nod
 | zram_* | ZRAM advanced | `/sys/block/zram0/{recomp*,idle,compact}` | gated | Never unsafe active reset |
 | adaptive_interval … auto_policy_tuning | Software policy | always | ENABLED when Advanced on | No entitlement cuts |
 
+## Guest boot features (not part of Advanced Optimization)
+
+Applied by `fx-init` on every VPS start, independent of the VRE probes above. Each is best effort: missing support is skipped, the VPS still boots.
+
+| Feature | Requirement | Fallback |
+|---------|-------------|----------|
+| Per-VPS `cpuset.cpus` (`nproc` = plan) | cgroup v2 `cpuset` controller delegated to `clofix-filevps` | `cpu.max` only; `nproc` shows host CPUs |
+| Netns TCP sysctls (`somaxconn`, `tcp_*`, port range) | Per-netns knobs (Linux ≥ 4.15 for `tcp_rmem`/`tcp_wmem`) | Knob skipped |
+| BBR congestion control | `tcp_bbr` module on host (`modprobe tcp_bbr` at worker start) | Kernel default (`cubic`) |
+| Zombie reaper (tini) | `tini-static` on worker host | No reaper; orphans stay `<defunct>` |
+| `memory.reclaim` (manual/optimizer) | Linux ≥ 5.19 | Optimizer records `memory_reclaim_unsupported` |
+
+Docker Desktop (linuxkit 7.x) has cpuset and netns sysctls but no BBR. See [vps-guest-runtime.md](vps-guest-runtime.md).
+
 ## Probe rules
 
 1. Never mark `ENABLED` without probe success (and admin allow for blast-radius actions).

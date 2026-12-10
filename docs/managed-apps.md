@@ -3,6 +3,12 @@
 The Library at `/services` has two sections: Quick Apps deploy persistent managed
 sandboxes; VPS software installs packages into an existing VPS.
 
+VPS software installs are activated before they are marked installed: web modules
+enabled, app config written (WordPress gets its database, `config-default.php`
+and `/wordpress/` alias), dependent services started, and Apache / MariaDB / PHP
+opcache sized to the VPS RAM. See [vps-guest-runtime.md](vps-guest-runtime.md).
+The rest of this page covers Quick Apps.
+
 Quick Apps includes Adminer, Jenkins, Grafana, Prometheus, Loki, Jaeger,
 OpenTelemetry Collector, and managed web deployments: Static website, PHP
 website, Node.js, Next.js, and WordPress.

@@ -133,7 +133,7 @@
           <div class="bit-tile" data-bit="cks"><div class="bit-kicker">WAF TARGETS</div><div class="bit-value" id="docker-sec-waf">-</div><div class="bit-sub" id="docker-sec-waf-note">Published apps / containers</div></div>
           <div class="bit-tile" data-bit="stop"><div class="bit-kicker">EVENTS</div><div class="bit-value" id="docker-sec-events">-</div><div class="bit-sub" id="docker-sec-events-note">Security activity</div></div>
         </div>
-        <div class="section-head"><div><h4>Hardening defaults</h4><p class="muted">Applied to Docker product containers (not FileVPS guests).</p></div></div>
+        <div class="section-head"><div><h4>Hardening defaults</h4><p class="muted">Applied to Docker product containers (not FileVPS guests). Platform admins can disable a control; changes apply to containers created or redeployed afterwards.</p></div></div>
         <div class="table-wrap"><table id="docker-sec-defaults-table"></table></div>
         <div class="section-head" style="margin-top:1.25rem"><div><h4>Scanner</h4><p class="muted" id="docker-sec-scanner-note">Image vulnerability scanner on the worker.</p></div></div>
         <div class="inline-fields" style="margin-bottom:1rem;gap:.75rem;flex-wrap:wrap;align-items:end">
@@ -143,6 +143,8 @@
           </div>
           <button class="secondary" id="docker-scan-run" type="button">Scan image</button>
         </div>
+        <p class="message" id="docker-scan-message" role="status" aria-live="polite"></p>
+        <div class="table-wrap"><table id="docker-scan-table" data-inline-actions></table></div>
         <div class="section-head"><div><h4>WAF-eligible targets</h4><p class="muted" id="docker-sec-waf-engine">Install edge OWASP CRS from the WAF page for published host ports.</p></div></div>
         <div class="table-wrap"><table id="docker-sec-waf-table" data-inline-actions></table></div>
         <div class="section-head" style="margin-top:1.25rem"><div><h4>Security events</h4><p class="muted">Recent Docker security actions from the controller.</p></div></div>
@@ -195,6 +197,17 @@
   <div class="section-head"><div><p class="eyebrow">Container logs</p><h2 id="docker-log-title">Logs</h2></div><button type="button" class="secondary" id="docker-log-close">Close</button></div>
   <p class="muted" id="docker-log-status">Waiting for worker…</p>
   <pre class="log-view" id="docker-log-content">Loading…</pre>
+</dialog>
+
+<dialog class="terminal-dialog form-dialog" id="docker-scan-dialog" aria-labelledby="docker-scan-title">
+  <div class="section-head"><div><p class="eyebrow">Trivy image scan</p><h2 id="docker-scan-title">Scan results</h2></div><button type="button" class="secondary" id="docker-scan-close">Close</button></div>
+  <p class="muted" id="docker-scan-summary">Loading…</p>
+  <div class="inline-fields" style="gap:.75rem;margin-bottom:.75rem">
+    <div class="form-field" style="margin:0"><label for="docker-scan-filter">Severity</label><select id="docker-scan-filter"><option value="">All</option><option value="CRITICAL">Critical</option><option value="HIGH">High</option><option value="MEDIUM">Medium</option><option value="LOW">Low</option><option value="UNKNOWN">Unknown</option></select></div>
+    <label style="align-self:end"><input type="checkbox" id="docker-scan-fixable"> Only fixable</label>
+  </div>
+  <div class="table-wrap"><table id="docker-scan-vulns"></table></div>
+  <pre class="log-view" id="docker-scan-logs" hidden></pre>
 </dialog>
 
 <dialog class="terminal-dialog form-dialog" id="docker-registry-dialog" aria-labelledby="docker-registry-title">

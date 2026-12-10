@@ -31,6 +31,8 @@ type dnsZone struct {
 	AutoDB         bool   `json:"auto_db"`
 	AutoApp        bool   `json:"auto_app"`
 	AutoWorker     bool   `json:"auto_worker"`
+	// Nameservers customers set at their registrar to delegate a domain here.
+	Nameservers []string `json:"nameservers,omitempty"`
 }
 type dnsRecord struct {
 	ID          string    `json:"id"`
@@ -45,12 +47,18 @@ type dnsRecord struct {
 	Description string    `json:"description,omitempty"`
 	Created     time.Time `json:"created"`
 	Updated     time.Time `json:"updated"`
+	// Optional failover: unset on normal records, which are never filtered by health.
+	Health   *dnsHealthSpec `json:"health,omitempty"`
+	Failover string         `json:"failover,omitempty"`
+	Pool     string         `json:"pool,omitempty"`
 }
 type dnsStore struct {
 	sync.Mutex
-	Zone    dnsZone              `json:"zone"`
-	Records map[string]dnsRecord `json:"records"`
-	file    string
+	Zone     dnsZone              `json:"zone"`
+	Records  map[string]dnsRecord `json:"records"`
+	Security dnsSecurity          `json:"security"`
+	Domains  map[string]dnsDomain `json:"domains,omitempty"`
+	file     string
 }
 
 func loadDNS(dir string) *dnsStore {
@@ -69,6 +77,9 @@ func loadDNS(dir string) *dnsStore {
 	} else if err == nil && !strings.Contains(string(raw), `"auto_cks"`) {
 		d.Zone.AutoCKS = true
 	}
+	if first || !strings.Contains(string(raw), `"security"`) {
+		d.Security = defaultDNSSecurity()
+	}
 	d.ensure()
 	return d
 }
@@ -85,6 +96,7 @@ func (d *dnsStore) ensure() {
 	if d.Zone.PublishAddress != "" && net.ParseIP(d.Zone.PublishAddress).To4() == nil {
 		d.Zone.PublishAddress = ""
 	}
+	normalizeDNSSecurity(&d.Security)
 }
 func (d *dnsStore) save() error {
 	if err := os.MkdirAll(filepath.Dir(d.file), 0700); err != nil {
@@ -103,10 +115,29 @@ func (d *dnsStore) save() error {
 func (s *Server) dnsRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/dns", s.auth(s.getDNS))
 	m.HandleFunc("PUT /api/dns/zone", s.auth(s.saveDNSZone))
+	m.HandleFunc("POST /api/dns/domains", s.auth(s.addDNSDomain))
+	m.HandleFunc("PUT /api/dns/domains/{name}", s.auth(s.updateDNSDomain))
+	m.HandleFunc("POST /api/dns/domains/{name}/verify", s.auth(s.verifyDNSDomain))
+	m.HandleFunc("DELETE /api/dns/domains/{name}", s.auth(s.deleteDNSDomain))
 	m.HandleFunc("POST /api/dns/records", s.auth(s.createDNSRecord))
 	m.HandleFunc("PUT /api/dns/records/{id}", s.auth(s.updateDNSRecord))
 	m.HandleFunc("DELETE /api/dns/records/{id}", s.auth(s.deleteDNSRecord))
 	m.HandleFunc("GET /api/dns/zonefile", s.auth(s.downloadDNSZoneFile))
+	m.HandleFunc("GET /api/dns/ca.crt", s.auth(s.downloadZoneCA))
+	m.HandleFunc("GET /api/dns/security", s.auth(s.getDNSSecurity))
+	m.HandleFunc("PUT /api/dns/security", s.auth(s.saveDNSSecurity))
+	m.HandleFunc("POST /api/dns/firewall/rules", s.auth(s.createDNSFirewallRule))
+	m.HandleFunc("PUT /api/dns/firewall/rules/{id}", s.auth(s.updateDNSFirewallRule))
+	m.HandleFunc("DELETE /api/dns/firewall/rules/{id}", s.auth(s.deleteDNSFirewallRule))
+	m.HandleFunc("POST /api/dns/blocklist/refresh", s.auth(s.refreshDNSBlocklistNow))
+	m.HandleFunc("POST /api/dns/blocklist/entries", s.auth(s.createDNSBlockEntry))
+	m.HandleFunc("PUT /api/dns/blocklist/entries/{id}", s.auth(s.updateDNSBlockEntry))
+	m.HandleFunc("DELETE /api/dns/blocklist/entries/{id}", s.auth(s.deleteDNSBlockEntry))
+	m.HandleFunc("POST /api/dns/blocklist/feeds", s.auth(s.createDNSFeed))
+	m.HandleFunc("PUT /api/dns/blocklist/feeds/{id}", s.auth(s.updateDNSFeed))
+	m.HandleFunc("DELETE /api/dns/blocklist/feeds/{id}", s.auth(s.deleteDNSFeed))
+	m.HandleFunc("GET /api/dns/activity", s.auth(s.getDNSActivity))
+	m.HandleFunc("DELETE /api/dns/bans/{ip}", s.auth(s.deleteDNSBan))
 }
 
 func (s *Server) getDNS(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +149,7 @@ func (s *Server) getDNS(w http.ResponseWriter, r *http.Request) {
 	d := s.dns
 	d.Lock()
 	defer d.Unlock()
-	writeJSON(w, 200, s.dnsViewFor(r, d, targets))
+	writeJSON(w, 200, s.dnsFullView(r, d, targets))
 }
 func (s *Server) saveDNSZone(w http.ResponseWriter, r *http.Request) {
 	var in dnsZone
@@ -127,7 +158,27 @@ func (s *Server) saveDNSZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Domain = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(in.Domain, ".")))
+	if in.Domain == "" {
+		in.Domain = s.dnsZoneDomain()
+	}
 	in.PublishAddress = strings.TrimSpace(in.PublishAddress)
+	var ns []string
+	for _, n := range in.Nameservers {
+		n = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(n, ".")))
+		if n == "" {
+			continue
+		}
+		if !validDNSZone(n) {
+			fail(w, 400, "nameserver "+n+" is not a valid hostname")
+			return
+		}
+		ns = append(ns, n)
+	}
+	if len(ns) > 4 {
+		fail(w, 400, "up to 4 nameservers")
+		return
+	}
+	in.Nameservers = ns
 	if !validDNSZone(in.Domain) {
 		fail(w, 400, "enter a DNS zone such as clofix.internal or example.com")
 		return
@@ -157,18 +208,31 @@ func (s *Server) saveDNSZone(w http.ResponseWriter, r *http.Request) {
 	targets := s.dnsTargetsFor(r)
 	d.Lock()
 	defer d.Unlock()
-	writeJSON(w, 200, s.dnsViewFor(r, d, targets))
+	writeJSON(w, 200, s.dnsFullView(r, d, targets))
+}
+
+// dnsFullView is the DNS page payload. Caller holds d's lock.
+func (s *Server) dnsFullView(r *http.Request, d *dnsStore, targets []dnsTarget) map[string]any {
+	view := s.dnsViewFor(r, d, targets)
+	view["domains"] = s.dnsDomainsFor(r, d)
+	view["can_mirror"] = dockerPlatformAdmin(principalFrom(r))
+	view["nameservers"] = d.nameservers()
+	return view
 }
 
 type dnsRecordInput struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Value       string `json:"value"`
-	Port        int    `json:"port"`
-	TTL         int    `json:"ttl"`
-	Description string `json:"description"`
-	Resource    string `json:"resource"`
-	ResourceID  string `json:"resource_id"`
+	Name        string         `json:"name"`
+	Type        string         `json:"type"`
+	Value       string         `json:"value"`
+	Port        int            `json:"port"`
+	TTL         int            `json:"ttl"`
+	Description string         `json:"description"`
+	Resource    string         `json:"resource"`
+	ResourceID  string         `json:"resource_id"`
+	Health      *dnsHealthSpec `json:"health,omitempty"`
+	Failover    string         `json:"failover,omitempty"`
+	Pool        string         `json:"pool,omitempty"`
+	Zone        string         `json:"zone,omitempty"` // CloFix zone (default) or an added domain
 }
 
 func decodeDNSRecordInput(w http.ResponseWriter, r *http.Request) (dnsRecordInput, bool) {
@@ -220,17 +284,27 @@ func (s *Server) createDNSRecord(w http.ResponseWriter, r *http.Request) {
 	d := s.dns
 	d.Lock()
 	defer d.Unlock()
-	name := dnsAbsoluteName(in.Name, d.Zone.Domain)
+	name, code, msg := s.dnsRecordZone(r, d, in.Zone, in.Name)
+	if code != 0 {
+		fail(w, code, msg)
+		return
+	}
 	rec, err := newManualDNSRecord(name, in.Type, in.Value, in.Port, in.TTL, in.Description, in.Resource, in.ResourceID, d.Zone.TTL)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
+	others := make([]dnsRecord, 0, len(d.Records))
 	for _, existing := range d.Records {
-		if existing.Name == rec.Name && existing.Type == rec.Type {
-			fail(w, 409, "a record with this name and type already exists")
-			return
+		others = append(others, existing)
+	}
+	if err = applyDNSFailoverInput(&rec, in, others); err != nil {
+		code := 400
+		if strings.Contains(err.Error(), "already exists") {
+			code = 409
 		}
+		fail(w, code, err.Error())
+		return
 	}
 	d.Records[rec.ID] = rec
 	if err = d.save(); err != nil {
@@ -266,17 +340,33 @@ func (s *Server) updateDNSRecord(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "automatic records follow live inventory and cannot be edited")
 		return
 	}
-	name := dnsAbsoluteName(in.Name, d.Zone.Domain)
+	if !s.canEditDNSRecordName(r, d, existing.Name) {
+		fail(w, 404, "DNS record not found")
+		return
+	}
+	name, code, msg := s.dnsRecordZone(r, d, in.Zone, in.Name)
+	if code != 0 {
+		fail(w, code, msg)
+		return
+	}
 	rec, err := newManualDNSRecord(name, in.Type, in.Value, in.Port, in.TTL, in.Description, in.Resource, in.ResourceID, d.Zone.TTL)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
+	others := make([]dnsRecord, 0, len(d.Records))
 	for _, other := range d.Records {
-		if other.ID != id && other.Name == rec.Name && other.Type == rec.Type {
-			fail(w, 409, "a record with this name and type already exists")
-			return
+		if other.ID != id {
+			others = append(others, other)
 		}
+	}
+	if err = applyDNSFailoverInput(&rec, in, others); err != nil {
+		code := 400
+		if strings.Contains(err.Error(), "already exists") {
+			code = 409
+		}
+		fail(w, code, err.Error())
+		return
 	}
 	rec.ID = existing.ID
 	rec.Created = existing.Created
@@ -303,6 +393,10 @@ func (s *Server) deleteDNSRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	if rec.Source == "auto" {
 		fail(w, 409, "automatic records follow live inventory and cannot be deleted")
+		return
+	}
+	if !s.canEditDNSRecordName(r, d, rec.Name) {
+		fail(w, 404, "DNS record not found")
 		return
 	}
 	delete(d.Records, id)
@@ -354,7 +448,7 @@ func dnsView(d *dnsStore, targets []dnsTarget) map[string]any {
 			"manual":          manual,
 			"publish_address": d.Zone.PublishAddress,
 		},
-		"note": "Automatic A and CNAME records are created from live VPS, load balancer, CKS, database, managed app and worker inventory. Attached CloFix load balancers also get CKS aliases. This controller stores the zone; it does not listen on port 53 or publish names on the public Internet.",
+		"note": "Automatic A and CNAME records are created from live VPS, load balancer, CKS, database, managed app and worker inventory. The controller answers this zone on UDP/TCP port 53 and, with the resolver on, forwards other names through the DNS firewall, blocklist and DNSSEC validation.",
 	}
 }
 
@@ -367,7 +461,12 @@ func (s *Server) dnsViewFor(r *http.Request, d *dnsStore, targets []dnsTarget) m
 		allowed[t.Resource+"\x00"+t.ID] = true
 	}
 	filtered := &dnsStore{Zone: d.Zone, Records: map[string]dnsRecord{}}
+	p := principalFrom(r)
 	for id, rec := range d.Records {
+		if dom, ok := d.domainFor(rec.Name); ok && s.canManageDNSDomain(p, dom) {
+			filtered.Records[id] = rec
+			continue
+		}
 		if rec.Resource == "manual" || rec.Resource == "" {
 			continue
 		}
@@ -500,11 +599,15 @@ func (s *Server) refreshDNS() error {
 				continue
 			}
 			host := dnsJoin(dnsLabel(inst.ID), "vps", zone)
+			webPort := 0
+			if inst.Spec.SSHPort > 0 {
+				webPort = proto.HostHTTPPort(inst.Spec.SSHPort)
+			}
 			if ip := dnsIPv4(inst.Spec.IPAddress); ip != "" {
-				add("dns-auto-vps-"+inst.ID, host, "A", ip, "vps", inst.ID, "FileVPS guest address", inst.Spec.SSHPort)
+				add("dns-auto-vps-"+inst.ID, host, "A", ip, "vps", inst.ID, "FileVPS guest address", webPort)
 			}
 			if alias := dnsLabel(inst.Spec.Hostname); alias != "" && alias != dnsLabel(inst.ID) {
-				add("dns-auto-vps-host-"+inst.ID, dnsJoin(alias, "vps", zone), "CNAME", host+".", "vps", inst.ID, "FileVPS hostname alias", inst.Spec.SSHPort)
+				add("dns-auto-vps-host-"+inst.ID, dnsJoin(alias, "vps", zone), "CNAME", host+".", "vps", inst.ID, "FileVPS hostname alias", webPort)
 			}
 		}
 	}
@@ -754,8 +857,20 @@ func newManualDNSRecord(name, typ, value string, port, ttl int, desc, resource, 
 		if value == "" || len(value) > 255 {
 			return dnsRecord{}, fmt.Errorf("TXT records must be 1 to 255 characters")
 		}
+	case "MX", "SRV", "CAA", "NS", "PTR":
+		if resource != "manual" {
+			return dnsRecord{}, fmt.Errorf("%s records use a manual value; set Target to Manual address", typ)
+		}
+		if port != 0 {
+			return dnsRecord{}, fmt.Errorf("leave Port at 0 for %s records; put it in the value instead", typ)
+		}
+		v, err := dnsNormalizeRData(name, typ, value)
+		if err != nil {
+			return dnsRecord{}, err
+		}
+		value = v
 	default:
-		return dnsRecord{}, fmt.Errorf("supported record types are A, AAAA, CNAME and TXT")
+		return dnsRecord{}, fmt.Errorf("supported record types are A, AAAA, CNAME, TXT, MX, SRV, CAA, NS and PTR")
 	}
 	now := time.Now().UTC()
 	return dnsRecord{ID: "dns-" + randHex(8), Name: name, Type: typ, Value: value, Port: port, TTL: ttl, Source: "manual", Resource: resource, ResourceID: resourceID, Description: desc, Created: now, Updated: now}, nil
@@ -1059,7 +1174,6 @@ func dnsVPSPorts(spec proto.InstanceSpec) []dnsTargetPort {
 		}
 		out = append(out, item)
 	}
-	add(dnsPortOption(spec.SSHPort, 22, "tcp", "SSH"))
 	if spec.SSHPort > 0 {
 		add(dnsPortOption(proto.HostHTTPPort(spec.SSHPort), 80, "tcp", "HTTP"))
 		add(dnsPortOption(proto.HostHTTPSPort(spec.SSHPort), 443, "tcp", "HTTPS"))
@@ -1145,8 +1259,8 @@ func (s *Server) dnsTargets() []dnsTarget {
 		}
 		name := dnsJoin(dnsLabel(inst.ID), "vps", zone.Domain)
 		ports := dnsVPSPorts(inst.Spec)
-		port := inst.Spec.SSHPort
-		if port == 0 && len(ports) > 0 {
+		port := 0
+		if len(ports) > 0 {
 			port = ports[0].Port
 		}
 		out = append(out, dnsTarget{Resource: "vps", ID: inst.ID, Label: inst.ID, Name: name, Type: "CNAME", Value: name + ".", Port: port, Ports: ports})

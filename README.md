@@ -47,7 +47,9 @@ New VPSs start automatically with Protection Mode enabled. The guest root filesy
 
 Paste an SSH public key in the create form; on macOS, create one with `ssh-keygen -t ed25519` and copy `cat ~/.ssh/id_ed25519.pub`. VPS Details shows CPU, RAM, swap, and guest network IN/OUT. The Workers page shows host CPU, RAM, disk, swap, ZRAM and network. New VPSs default to a 512 MB swap limit, adjustable during creation (0 disables it). Host-wide ZRAM is optional and configured with `zram_mb` in the worker config; local Docker Desktop may not expose ZRAM devices.
 
-The UI shows each private worker IP and local SSH, HTTP, and HTTPS access. Compose publishes cloud-scale ranges: SSH `22000–26999`, HTTP `27000–31999` (guest 80 = SSH+5000), HTTPS `32000–36999` (guest 443 = SSH+10000), custom maps `37000–41999`, managed apps `42000–46999`, databases `47000–51999`. For example, SSH `22000` is HTTP at `http://localhost:27000`. The `10.231.0.x` addresses are private to the worker and are not directly reachable from the Mac. VPS Details includes an SSH command helper for Terminal; it is not an in-browser shell.
+The UI shows each private worker IP and local SSH, HTTP, and HTTPS access. Compose publishes cloud-scale ranges: SSH `22000–26999`, HTTP `27000–31999` (guest 80 = SSH+5000), HTTPS `32000–36999` (guest 443 = SSH+10000), custom maps `37000–41999`, managed apps `42000–46999`, databases `47000–51999`. For example, SSH `22000` is HTTP at `http://localhost:27000`. The `10.231.0.x` addresses are private to the worker and are not directly reachable from the Mac. VPS Details includes an SSH command helper and an in-browser Terminal with a toggleable Files panel (edit, upload/download, rename, move, delete).
+
+Every VPS boots with a zombie reaper as PID 1, `service` + `systemctl`, per-VPS TCP tuning, and CPU/RAM views that match its plan (`nproc`, `free`). Library VPS software is configured, tuned to the VPS RAM and running when the install finishes. See [docs/vps-guest-runtime.md](docs/vps-guest-runtime.md).
 
 The Backups page snapshots a stopped VPS writable root layer to compressed worker-local storage. **Run as VPS** restores it as a new VPS on the same worker. Persistent volumes and S3 mounts are outside the backup. Cross-worker restore is not available.
 
@@ -83,9 +85,11 @@ Jobs & Functions (`/applications`) run scheduled or invoked workloads on workers
 
 ## DNS Service
 
-`/dns` stores a controller zone (default `clofix.internal`). Creating a VPS, load balancer, database, managed app or worker adds A/CNAME records automatically (`{id}.vps.`, `{id}.lb.` / `{id}.alb.`, `{id}.db.`, `{id}.app.`, `{id}.worker.`). Automatic records include known ports (VPS SSH, LB listen, database/app listener).
+`/dns` stores a controller zone (default `clofix.internal`). Creating a VPS, load balancer, database, managed app or worker adds A/CNAME records automatically (`{id}.vps.`, `{id}.lb.` / `{id}.alb.`, `{id}.db.`, `{id}.app.`, `{id}.worker.`). Automatic records include known ports (VPS HTTP/HTTPS, LB listen, database/app listener).
 
-On **Records**, select FileVPS, load balancer, database, app or worker, set a hostname and optional port, and add a record. Ports are exported as SRV lines in the BIND-style zone file. The controller does **not** listen on port 53 and does not publish names on the public Internet. Point an external nameserver at the exported zone, or set a zone publish address for ALBs that share the controller entrypoint.
+On **Records**, select FileVPS, load balancer, database, app or worker, set a hostname and optional port, and add a record. A record can optionally get a health check and primary/secondary failover. Ports are exported as SRV lines by `GET /api/dns/zonefile` (BIND-style; API only).
+
+The controller answers DNS on port 53 (lab Compose publishes it on `127.0.0.1` only) and resolves other names for guests through a worker stub at `10.231.0.1`, with DNSSEC validation, a DNS Firewall, malicious domain blocking, rate limiting and DDoS protection. It does not publish names on the public Internet. See [DNS](docs/dns.md).
 
 ## Health Checks
 
@@ -133,6 +137,8 @@ Each step has its own `deploy/<component>/.env` (remote IP / user / password).
 - [book.md](book.md) - client book (edge WAF bindings, Security Modes, CKS, Users, storage, billing)
 - [admin/README.md](admin/README.md) - IAM, backups, VPS login helper
 - [worker/README.md](worker/README.md) - worker package and fx engine
-- [docs/cks.md](docs/cks.md) - CloFix Kubernetes Service (node pools, Helm, HA, backups; FileVPS kubelet unavailable)
+- [docs/cks.md](docs/cks.md) - CloFix Kubernetes Service (node pools, Helm, HA, backups, cluster terminal + Files; FileVPS kubelet unavailable)
+- [docs/vps-guest-runtime.md](docs/vps-guest-runtime.md) - VPS guest init/reaper, Library app activation, auto-tune, kernel tuning, CPU/RAM visibility
 - [docs/library-java-services.md](docs/library-java-services.md) - WildFly/Tomcat library services
+- [docs/dns.md](docs/dns.md) - DNS zone, optional failover records, resolver/DNSSEC, DNS Firewall, malicious domain blocking, rate limiting and DDoS protection
 - [clofix-bench-audit/README.md](clofix-bench-audit/README.md) - bench/audit scripts

@@ -159,6 +159,7 @@ Marketing / product pages: [FileVPS layers & benchmarks](https://clofix.com/clof
 | Instance detail · Overview | Live status, metadata, charts |
 | Instance detail · Resources | Resize CPU/RAM/disk/swap |
 | Instance detail · Access | Root password, SSH helpers, credentials |
+| Instance detail · Terminal | In-browser shell with a toggleable Files panel (edit, upload/download, rename, move, delete) |
 | Instance detail · Services | Library software installed on this VPS |
 | Instance detail · Backups | Snapshot when stopped; restore as new VPS |
 | Instance detail · Security | Protection Mode, SSH block, delete protection, quarantine, modes, StateGuard / Secure SSH |
@@ -186,6 +187,8 @@ Marketing / product pages: [FileVPS layers & benchmarks](https://clofix.com/clof
 - Built-in metrics, logs, and security on the same page  
 - Private-path access to managed DBs without exposing engines on the public internet  
 - Safe defaults (no privileged guest escape paths exposed to tenants)  
+- Guests see exactly their plan: `nproc`, `free`, `top`, `lscpu` show configured vCPU/RAM, not the host  
+- Tuned out of the box: per-VPS TCP tuning (backlog, Fast Open, port range, BBR when available), zombie reaper, `service` + `systemctl` on every VPS ([details](vps-guest-runtime.md))  
 
 ### Client impact
 
@@ -215,7 +218,7 @@ The Library deploys **managed apps** on workers and installs **VPS software pack
 
 - Deploy Quick Apps with optional managed database attach  
 - Upload custom ZIP stacks (static / PHP / Node / Next / WordPress patterns)  
-- Install curated packages onto a selected FileVPS  
+- Install curated packages onto a selected FileVPS — the app is configured and **running** when the install finishes (e.g. WordPress at `/wordpress/` with its database created), with Apache / MariaDB / PHP opcache sized to the VPS RAM  
 - View live service and error logs from the console  
 
 ### Benefits
@@ -352,10 +355,13 @@ Managed Kubernetes on dedicated workers (not inside FileVPS guests), with consol
 | Storage & ingress | CSI / IngressClass style add-ons |
 | HA & backups | etcd backup and restore flows |
 | Events | Cluster event stream |
+| Cluster terminal | Browser Linux shell with `kubectl` (KUBECONFIG preset), Commands menu of one-click kubectl actions |
+| Files explorer | Right-side panel after Connect: edit, upload/download, rename, move, delete (toggle with folder icon) |
 
 ### What you can do
 
 - Create and manage clusters; download kubeconfig  
+- Open the cluster terminal and run `kubectl` by typing or from the Commands menu  
 - Apply Kubernetes objects from the console  
 - Attach CloFix load balancers and storage products  
 - Sync vault secrets or managed DB credentials into a CKS Secret  
@@ -623,15 +629,24 @@ DNS zones and records for FileVPS, load balancers, CKS, databases, managed apps,
 |---|---|
 | Overview | Zone health and summary |
 | Zone settings | Defaults and auto-record behavior |
-| Records | Manual A/AAAA/CNAME/TXT/… management |
+| Records | Manual A, AAAA, CNAME, TXT, MX, SRV, CAA, NS and PTR records |
+| Health & failover | Optional health check with primary/secondary records |
+| Resolver & DNSSEC | Recursive resolver for guests with DNSSEC validation |
+| DNS Firewall | Allow, block, refuse, drop or redirect by name, type and client |
+| Malicious domains | Threat feeds plus custom block/allow lists |
+| Rate limit & DDoS | Per-client limits, response rate limiting, bans |
+| Security activity | Counters, recent blocks, bans |
 | Certificates | Let’s Encrypt / ACME TLS |
-| Zone file | View / export |
 
 ### What you can do
 
 - Manage zones and records in one place  
 - Align hostnames with CloFix resources  
+- Fail a name over to a backup target when its health check fails  
+- Block malware and phishing domains for every VPS  
 - Request and renew TLS certificates from the console  
+
+See [DNS](dns.md) for setup steps and defaults.
 
 ### Benefits
 

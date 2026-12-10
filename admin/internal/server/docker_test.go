@@ -27,10 +27,10 @@ func TestDockerUIPageAndIAM(t *testing.T) {
 }
 
 func TestValidateComposePolicy(t *testing.T) {
-	if err := validateComposePolicy(""); err == nil {
+	if err := validateComposePolicy("", dock.Hardening{}); err == nil {
 		t.Fatal("empty yaml")
 	}
-	if err := validateComposePolicy("services:\n  web:\n    image: nginx\n"); err != nil {
+	if err := validateComposePolicy("services:\n  web:\n    image: nginx\n", dock.Hardening{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
@@ -39,7 +39,7 @@ func TestValidateComposePolicy(t *testing.T) {
 		"/var/run/docker.sock",
 		"pid: host",
 	} {
-		if err := validateComposePolicy("services:\n  x:\n    " + bad + "\n"); err == nil {
+		if err := validateComposePolicy("services:\n  x:\n    "+bad+"\n", dock.Hardening{}); err == nil {
 			t.Fatalf("expected reject for %s", bad)
 		}
 	}

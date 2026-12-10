@@ -149,7 +149,7 @@ func permissionResource(path string) string {
 		return "volumes"
 	case strings.HasPrefix(path, "/api/storage"), strings.HasPrefix(path, "/api/efs"):
 		return "storage"
-	case strings.HasPrefix(path, "/api/ssh-keys"):
+	case strings.HasPrefix(path, "/api/ssh-keys"), strings.HasPrefix(path, "/api/instance-tags"), strings.HasPrefix(path, "/api/launch-templates"):
 		return "instances"
 	case strings.HasPrefix(path, "/api/instances"):
 		for _, part := range []string{"/services", "/install-service", "/uninstall-service"} {

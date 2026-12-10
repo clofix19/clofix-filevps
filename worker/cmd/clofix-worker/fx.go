@@ -237,8 +237,9 @@ func mergeLiveNetwork(ips map[string]bool, ports map[int]bool) {
 		return
 	}
 	type spec struct {
-		IPAddress string `json:"ip_address"`
-		SSHPort   int    `json:"ssh_port"`
+		IPAddress    string   `json:"ip_address"`
+		SecondaryIPs []string `json:"secondary_ips"`
+		SSHPort      int      `json:"ssh_port"`
 	}
 	type meta struct {
 		Spec spec `json:"spec"`
@@ -254,6 +255,9 @@ func mergeLiveNetwork(ips map[string]bool, ports map[int]bool) {
 		}
 		if m.Spec.IPAddress != "" {
 			ips[m.Spec.IPAddress] = true
+		}
+		for _, ip := range m.Spec.SecondaryIPs {
+			ips[ip] = true
 		}
 		if m.Spec.SSHPort > 0 {
 			ports[m.Spec.SSHPort] = true

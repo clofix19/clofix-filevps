@@ -5,12 +5,23 @@ import (
 	"testing"
 )
 
+func TestDefaultGuestInitReapable(t *testing.T) {
+	cur := defaultGuestInit()
+	if guestInitNeedsUpgrade(cur) {
+		t.Fatal("current default init must not need an upgrade")
+	}
+	old := []string{"/bin/sh", "-c", strings.Replace(strings.Replace(cur[2], "( ( ", "( ", 1), "& ); ", "& ", 1)}
+	if !guestInitNeedsUpgrade(old) {
+		t.Fatal("single-fork boot init must be upgraded")
+	}
+}
+
 func TestServiceCatalogActivateScriptWordPress(t *testing.T) {
 	script := serviceCatalogActivateScript("wordpress")
 	if script == "" {
 		t.Fatal("expected wordpress activate script")
 	}
-	for _, need := range []string{"/run/lock", "mariadb", "apache2", "wordpress-clofix", "a2enmod", "config-default.php"} {
+	for _, need := range []string{"/run/lock", "mariadb", "apache2", "wordpress-clofix", "a2enmod", "config-default.php", "clofix-urls.php", "clofix-mpm-tune", "MaxRequestWorkers", "innodb_buffer_pool_size", "opcache.memory_consumption"} {
 		if !strings.Contains(script, need) {
 			t.Fatalf("wordpress activate missing %q", need)
 		}

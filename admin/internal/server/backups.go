@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -120,6 +122,22 @@ func (s *Server) migrateBackup(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "target worker_id required")
 		return
 	}
+	backup, code, err := s.moveBackup(r.Context(), id, in.WorkerID)
+	if err != nil {
+		fail(w, code, err.Error())
+		return
+	}
+	if code == http.StatusNoContent {
+		writeJSON(w, 200, map[string]any{"backup": backup, "note": "already on target worker"})
+		return
+	}
+	s.audit(r, "backup.migrate", id, in.WorkerID, nil)
+	writeJSON(w, 200, map[string]any{"backup": backup, "migrated": true})
+}
+
+// moveBackup copies a READY backup to another worker. It returns 204 when the
+// backup is already there.
+func (s *Server) moveBackup(ctx context.Context, id, workerID string) (proto.BackupInfo, int, error) {
 	s.usageMu.Lock()
 	backup, ok := s.backups[id]
 	if ok && backup.State == "READY" {
@@ -128,126 +146,78 @@ func (s *Server) migrateBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.usageMu.Unlock()
 	if !ok {
-		fail(w, 404, "backup not found")
-		return
+		return backup, 404, errors.New("backup not found")
 	}
 	if backup.State != "MIGRATING" {
-		fail(w, 409, "backup must be READY to migrate")
-		return
+		return backup, 409, errors.New("backup must be READY to migrate")
 	}
-	if backup.WorkerID == in.WorkerID {
+	reset := func() {
 		s.usageMu.Lock()
 		backup.State = "READY"
 		s.backups[id] = backup
 		s.usageMu.Unlock()
-		writeJSON(w, 200, map[string]any{"backup": backup, "note": "already on target worker"})
-		return
+	}
+	if backup.WorkerID == workerID {
+		reset()
+		return backup, http.StatusNoContent, nil
 	}
 	src, err := s.Store.GetWorker(backup.WorkerID)
-	dst, err2 := s.Store.GetWorker(in.WorkerID)
+	dst, err2 := s.Store.GetWorker(workerID)
 	if err != nil || err2 != nil || src.Status != "active" || dst.Status != "active" {
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 409, "source and target workers must be active")
-		return
+		reset()
+		return backup, 409, errors.New("source and target workers must be active")
 	}
-	exportID := "backup/" + id + "/export/" + randHex(4)
-	exportCh := make(chan proto.OpResult, 1)
-	s.volumeFileMu.Lock()
-	s.volumeFileWait[exportID] = volumeFileWaiter{workerID: backup.WorkerID, result: exportCh}
-	s.volumeFileMu.Unlock()
-	if err := s.Store.QueueOp(backup.WorkerID, proto.Operation{ID: exportID, Action: proto.ActionExportBackup, BackupID: id}); err != nil {
+	run := func(worker string, op proto.Operation, what string) (proto.OpResult, int, error) {
+		ch := make(chan proto.OpResult, 1)
 		s.volumeFileMu.Lock()
-		delete(s.volumeFileWait, exportID)
+		s.volumeFileWait[op.ID] = volumeFileWaiter{workerID: worker, result: ch}
 		s.volumeFileMu.Unlock()
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 500, "could not queue backup export")
-		return
+		drop := func() {
+			s.volumeFileMu.Lock()
+			delete(s.volumeFileWait, op.ID)
+			s.volumeFileMu.Unlock()
+		}
+		if err := s.Store.QueueOp(worker, op); err != nil {
+			drop()
+			return proto.OpResult{}, 500, errors.New("could not queue backup " + what)
+		}
+		select {
+		case res := <-ch:
+			return res, 0, nil
+		case <-time.After(2 * time.Minute):
+			drop()
+			return proto.OpResult{}, 504, errors.New("backup " + what + " timed out")
+		case <-ctx.Done():
+			drop()
+			return proto.OpResult{}, 408, errors.New("request cancelled")
+		}
 	}
-	var exported proto.OpResult
-	select {
-	case exported = <-exportCh:
-	case <-time.After(2 * time.Minute):
-		s.volumeFileMu.Lock()
-		delete(s.volumeFileWait, exportID)
-		s.volumeFileMu.Unlock()
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 504, "backup export timed out")
-		return
-	case <-r.Context().Done():
-		s.volumeFileMu.Lock()
-		delete(s.volumeFileWait, exportID)
-		s.volumeFileMu.Unlock()
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 408, "request cancelled")
-		return
+	exported, code, err := run(backup.WorkerID, proto.Operation{ID: "backup/" + id + "/export/" + randHex(4), Action: proto.ActionExportBackup, BackupID: id}, "export")
+	if err != nil {
+		reset()
+		return backup, code, err
 	}
 	if !exported.OK || len(exported.BackupArtifact) == 0 {
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
+		reset()
 		msg := exported.Error
 		if msg == "" {
 			msg = "worker returned empty backup artifact"
 		}
-		fail(w, 502, msg)
-		return
+		return backup, 502, errors.New(msg)
 	}
-	importID := "backup/" + id + "/import/" + randHex(4)
-	importCh := make(chan proto.OpResult, 1)
-	s.volumeFileMu.Lock()
-	s.volumeFileWait[importID] = volumeFileWaiter{workerID: in.WorkerID, result: importCh}
-	s.volumeFileMu.Unlock()
-	if err := s.Store.QueueOp(in.WorkerID, proto.Operation{ID: importID, Action: proto.ActionImportBackup, BackupID: id, BackupArtifact: exported.BackupArtifact}); err != nil {
-		s.volumeFileMu.Lock()
-		delete(s.volumeFileWait, importID)
-		s.volumeFileMu.Unlock()
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 500, "could not queue backup import")
-		return
-	}
-	var imported proto.OpResult
-	select {
-	case imported = <-importCh:
-	case <-time.After(2 * time.Minute):
-		s.volumeFileMu.Lock()
-		delete(s.volumeFileWait, importID)
-		s.volumeFileMu.Unlock()
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 504, "backup import timed out")
-		return
+	imported, code, err := run(workerID, proto.Operation{ID: "backup/" + id + "/import/" + randHex(4), Action: proto.ActionImportBackup, BackupID: id, BackupArtifact: exported.BackupArtifact}, "import")
+	if err != nil {
+		reset()
+		return backup, code, err
 	}
 	if !imported.OK {
-		s.usageMu.Lock()
-		backup.State = "READY"
-		s.backups[id] = backup
-		s.usageMu.Unlock()
-		fail(w, 502, imported.Error)
-		return
+		reset()
+		return backup, 502, errors.New(imported.Error)
 	}
 	s.usageMu.Lock()
-	backup.WorkerID = in.WorkerID
+	backup.WorkerID = workerID
 	backup.State = "READY"
 	s.backups[id] = backup
 	s.usageMu.Unlock()
-	s.audit(r, "backup.migrate", id, in.WorkerID, nil)
-	writeJSON(w, 200, map[string]any{"backup": backup, "migrated": true})
+	return backup, 200, nil
 }

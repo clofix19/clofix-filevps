@@ -72,7 +72,6 @@
         </div>
         <div class="top-actions">
           <div class="topbar-tools" id="topbar-aside" aria-label="Page tools">
-            <svg class="topbar-pulse" id="topbar-pulse" viewBox="0 0 64 20" width="64" height="20" aria-hidden="true" hidden></svg>
             <div class="topbar-facts" id="topbar-aside-facts" role="status"></div>
             <label class="topbar-jump"><span class="visually-hidden">Jump in section</span>
               <select id="topbar-jump" aria-label="Jump to related page"></select>
@@ -110,10 +109,12 @@
   <dialog class="terminal-dialog" id="service-log-dialog"><div class="section-head"><div><p class="eyebrow">Live service log</p><h2 id="service-log-title">Service logs</h2></div><button type="button" class="secondary" id="service-log-close">Close</button></div><p class="muted">Log tail refreshed from the VPS worker heartbeat.</p><pre id="service-log-output" class="log-view"></pre></dialog>
   <dialog class="terminal-dialog" id="service-error-dialog"><div class="section-head"><div><p class="eyebrow">Application services</p><h2 id="service-error-title">Service error log</h2></div><button type="button" class="secondary" id="service-error-close">Close</button></div><p class="muted">Filtered <code>error.log</code> tail refreshed from the VPS worker heartbeat.</p><pre id="service-error-output" class="log-view"></pre></dialog>
   <dialog class="terminal-dialog" id="waf-log-dialog"><div class="section-head"><div><p class="eyebrow">CloFix Security · Nginx</p><h2>WAF error log</h2></div><button type="button" class="secondary" id="waf-log-close">Close</button></div><p class="muted">Recent Nginx error entries, including ModSecurity messages. Refreshed from the worker heartbeat.</p><pre id="waf-log-output" class="log-view"></pre></dialog>
+  <script src="/assets/password-toggle.js?v=1" defer></script>
   <script src="/assets/ui-modal.js?v=20261118-prompt2" defer></script>
   <script src="/assets/vendor/xterm/xterm.js?v=5.5.0" defer></script>
   <script src="/assets/vendor/xterm/addon-fit.js?v=0.10.0" defer></script>
-  <script src="/assets/app.js?v=20261208-nossh-ports" defer></script>
+  <script src="/assets/app.js?v=20261210-vpsauto2" defer></script>
+  <script src="/assets/vps-automation.js?v=20261210-2" defer></script>
   <script src="/assets/vps-terminal.js?v=20261207-accesspw1" defer></script>
   <script src="/assets/vps-files.js?v=20261209-fetoggle1" defer></script>
   <script src="/assets/ssh-secure.js?v=20261207-ztfull1" defer></script>
@@ -124,7 +125,7 @@
   <script src="/assets/users.js?v=20261118-prompt2" defer></script>
   <script src="/assets/managed-apps.js?v=12" defer></script>
   <script src="/assets/applications.js?v=4" defer></script>
-  <script src="/assets/docker.js?v=20261208-regacct1" defer></script>
+  <script src="/assets/docker.js?v=20261209-harden2" defer></script>
   <script src="/assets/databases.js?v=20261119-db-fast" defer></script>
   <script src="/assets/cks-files.js?v=20261209-fetoggle1" defer></script>
   <script src="/assets/kubernetes.js?v=20261209-fetoggle1" defer></script>
@@ -137,7 +138,7 @@
   <script src="/assets/license-status.js?v=20261117-expire" defer></script>
   <script src="/assets/settings-nav.js?v=20261208-regacct1" defer></script>
   <script src="/assets/billing.js?v=20261119-own-overview" defer></script>
-  <script src="/assets/dns.js?v=20261104-certs" defer></script>
+  <script src="/assets/dns.js?v=20261209-blocklistcrud" defer></script>
   <script src="/assets/vpc.js?v=3" defer></script>
   <script src="/assets/firewall.js?v=20261208-nossh-ports" defer></script>
   <script src="/assets/waf.js?v=20261118-waf-insights" defer></script>
@@ -145,7 +146,7 @@
   <script src="/assets/security.js?v=20261104-web-block-langs" defer></script>
   <script src="/assets/audit.js?v=20261119-page100" defer></script>
   <script src="/assets/secrets.js?v=20261119-secrets2" defer></script>
-  <script src="/assets/efs.js?v=20261118-prompt2" defer></script>
+  <script src="/assets/efs.js?v=20261210-dialogclose" defer></script>
   <script src="/assets/columns.js?v=20261208-actioncol" defer></script>
   <script src="/assets/console-search.js?v=20261128-vre-admin1" defer></script>
   <script src="/assets/home-console.js?v=1" defer></script>

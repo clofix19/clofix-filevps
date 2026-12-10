@@ -171,7 +171,7 @@ DirectMap1G:          0 kB
 		activeAnon+activeFile, inactiveAnon+inactiveFile,
 		activeAnon, inactiveAnon, activeFile, inactiveFile,
 		swapKB, swapFree, anon, kb+swapKB, usedKB, kb)
-	return writeFileAtomic(path, []byte(body), 0o644)
+	return writeFileInPlace(path, []byte(body), 0o644)
 }
 
 // WriteGuestCPUInfo writes /proc/cpuinfo with one processor block per vCPU.
@@ -182,7 +182,7 @@ func WriteGuestCPUInfo(path string, vcpus float64) error {
 		fmt.Fprintf(&b, "processor\t: %d\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 85\nmodel name\t: CloFix Virtual CPU\nstepping\t: 4\nmicrocode\t: 0x1\ncpu MHz\t\t: 2400.000\ncache size\t: 16384 KB\nphysical id\t: 0\nsiblings\t: %d\ncore id\t\t: %d\ncpu cores\t: %d\napicid\t\t: %d\ninitial apicid\t: %d\nfpu\t\t: yes\nfpu_exception\t: yes\ncpuid level\t: 13\nwp\t\t: yes\nflags\t\t: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl cpuid pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx rdseed adx smap clflushopt xsaveopt xsavec xgetbv1 xsaves arat\nbogomips\t: 4800.00\nclflush size\t: 64\ncache_alignment\t: 64\naddress sizes\t: 46 bits physical, 48 bits virtual\npower management:\n\n",
 			i, n, i, n, i, i)
 	}
-	return writeFileAtomic(path, []byte(b.String()), 0o644)
+	return writeFileInPlace(path, []byte(b.String()), 0o644)
 }
 
 // WriteGuestStat writes /proc/stat with cpu lines sized to vCPU count.
@@ -219,7 +219,7 @@ func WriteGuestStat(path string, in GuestVisInput) error {
 		fmt.Fprintf(&b, "cpu%d %d 0 %d %d 0 0 0 0 0 0\n", i, u, s, id)
 	}
 	b.WriteString("intr 0\nctxt 0\nbtime 0\nprocesses 0\nprocs_running 1\nprocs_blocked 0\nsoftirq 0\n")
-	return writeFileAtomic(path, []byte(b.String()), 0o644)
+	return writeFileInPlace(path, []byte(b.String()), 0o644)
 }
 
 // WriteGuestCPUSysfs creates a /sys/devices/system/cpu tree for nproc/lscpu.
@@ -288,4 +288,21 @@ func writeFileAtomic(path string, body []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// writeFileInPlace rewrites an existing file's inode. Files bind-mounted into a
+// guest (/proc/meminfo etc.) pin the original inode, so a rename never reaches it.
+func writeFileInPlace(path string, body []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, mode)
+	if os.IsNotExist(err) {
+		return writeFileAtomic(path, body, mode)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }

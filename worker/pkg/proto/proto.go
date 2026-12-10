@@ -12,47 +12,48 @@ import (
 )
 
 const (
-	ActionCreate                 = "create"
-	ActionStart                  = "start"
-	ActionStop                   = "stop"
-	ActionRestart                = "restart"
-	ActionDelete                 = "delete"
-	ActionUpdatePorts            = "update-ports"
-	ActionUpdateFirewall         = "update-firewall"
-	ActionUpdateProtection       = "update-protection"
-	ActionUpdateSSHLogin         = "update-ssh-login"
-	ActionUpdateDeleteProtection = "update-delete-protection"
-	ActionUpdateWAF              = "update-waf"
-	ActionUpdateWAFErrorPages    = "update-waf-error-pages"
-	ActionUpdateS3Mount          = "update-s3-mount"
-	ActionUpdateEFS              = "update-efs"
-	ActionUpdateResources        = "update-resources"
-	ActionUpdateStorageMounts    = "update-storage-mounts"
-	ActionCreateVolume           = "create-volume"
-	ActionDeleteVolume           = "delete-volume"
-	ActionServiceControl         = "service-control"
-	ActionInstallService         = "install-service"
-	ActionUninstallService       = "uninstall-service"
-	ActionConfigureClusterNode   = "configure-cluster-node"
-	ActionJoinCluster            = "join-cluster"
-	ActionCreateBackup           = "create-backup"
-	ActionDeleteBackup           = "delete-backup"
-	ActionExportBackup           = "export-backup"
-	ActionImportBackup           = "import-backup"
-	ActionSetPassword            = "set-password"
-	ActionVerifyRootPassword     = "verify-root-password"
-	ActionUpdatePasswordAuth     = "update-password-auth"
-	ActionUpdateSSHSecure        = "update-ssh-secure"
-	ActionRevokeSSHSession       = "revoke-ssh-session"
-	ActionConnectXAttach         = "connectx-attach"
-	ActionCKSShell               = "cks-shell"
+	ActionCreate                  = "create"
+	ActionStart                   = "start"
+	ActionStop                    = "stop"
+	ActionRestart                 = "restart"
+	ActionDelete                  = "delete"
+	ActionUpdatePorts             = "update-ports"
+	ActionUpdateNetwork           = "update-network"
+	ActionUpdateFirewall          = "update-firewall"
+	ActionUpdateProtection        = "update-protection"
+	ActionUpdateSSHLogin          = "update-ssh-login"
+	ActionUpdateDeleteProtection  = "update-delete-protection"
+	ActionUpdateWAF               = "update-waf"
+	ActionUpdateWAFErrorPages     = "update-waf-error-pages"
+	ActionUpdateS3Mount           = "update-s3-mount"
+	ActionUpdateEFS               = "update-efs"
+	ActionUpdateResources         = "update-resources"
+	ActionUpdateStorageMounts     = "update-storage-mounts"
+	ActionCreateVolume            = "create-volume"
+	ActionDeleteVolume            = "delete-volume"
+	ActionServiceControl          = "service-control"
+	ActionInstallService          = "install-service"
+	ActionUninstallService        = "uninstall-service"
+	ActionConfigureClusterNode    = "configure-cluster-node"
+	ActionJoinCluster             = "join-cluster"
+	ActionCreateBackup            = "create-backup"
+	ActionDeleteBackup            = "delete-backup"
+	ActionExportBackup            = "export-backup"
+	ActionImportBackup            = "import-backup"
+	ActionSetPassword             = "set-password"
+	ActionVerifyRootPassword      = "verify-root-password"
+	ActionUpdatePasswordAuth      = "update-password-auth"
+	ActionUpdateSSHSecure         = "update-ssh-secure"
+	ActionRevokeSSHSession        = "revoke-ssh-session"
+	ActionConnectXAttach          = "connectx-attach"
+	ActionCKSShell                = "cks-shell"
 	ActionStateGuardInit          = "stateguard-init"
 	ActionStateGuardCapture       = "stateguard-capture"
 	ActionStateGuardActivate      = "stateguard-activate"
 	ActionStateGuardVerify        = "stateguard-verify"
 	ActionStateGuardHeal          = "stateguard-heal"
 	ActionStateGuardRequestCommit = "stateguard-request-commit"
-	ActionKubernetesJob          = "kubernetes-job"
+	ActionKubernetesJob           = "kubernetes-job"
 )
 
 const DefaultSwapMB int64 = 512
@@ -105,31 +106,31 @@ type ImageRef struct {
 }
 
 type InstanceSpec struct {
-	Image            ImageRef        `json:"image"`
-	RAMMB            int64           `json:"ram_mb"`
-	SwapMB           *int64          `json:"swap_mb,omitempty"`
-	CPU              float64         `json:"cpu"`
-	DiskMB           int64           `json:"disk_mb"`
-	Pids             int64           `json:"pids"`
-	Hostname         string          `json:"hostname"`
-	Init             []string        `json:"init,omitempty"`
-	IPAddress        string          `json:"ip_address,omitempty"`
-	VPCID            string          `json:"vpc_id,omitempty"`
-	SSHPort          int             `json:"ssh_port,omitempty"`
-	SSHAuthorizedKey string          `json:"ssh_authorized_key,omitempty"`
-	PasswordAuth     bool            `json:"password_auth,omitempty"`
-	PortMappings     []PortMapping   `json:"port_mappings,omitempty"`
+	Image            ImageRef      `json:"image"`
+	RAMMB            int64         `json:"ram_mb"`
+	SwapMB           *int64        `json:"swap_mb,omitempty"`
+	CPU              float64       `json:"cpu"`
+	DiskMB           int64         `json:"disk_mb"`
+	Pids             int64         `json:"pids"`
+	Hostname         string        `json:"hostname"`
+	Init             []string      `json:"init,omitempty"`
+	IPAddress        string        `json:"ip_address,omitempty"`
+	VPCID            string        `json:"vpc_id,omitempty"`
+	SSHPort          int           `json:"ssh_port,omitempty"`
+	SSHAuthorizedKey string        `json:"ssh_authorized_key,omitempty"`
+	PasswordAuth     bool          `json:"password_auth,omitempty"`
+	PortMappings     []PortMapping `json:"port_mappings,omitempty"`
 	// PublishSSH/HTTP/HTTPS control managed DNAT (guest 22/80/443). Nil means published.
-	PublishSSH       *bool           `json:"publish_ssh,omitempty"`
-	PublishHTTP      *bool           `json:"publish_http,omitempty"`
-	PublishHTTPS     *bool           `json:"publish_https,omitempty"`
-	ProtectionMode   *bool           `json:"protection_mode,omitempty"`
+	PublishSSH     *bool `json:"publish_ssh,omitempty"`
+	PublishHTTP    *bool `json:"publish_http,omitempty"`
+	PublishHTTPS   *bool `json:"publish_https,omitempty"`
+	ProtectionMode *bool `json:"protection_mode,omitempty"`
 	// AllowVPCPeers disables bridge port isolation so this VPS can reach other
 	// guests on cfbr0 (needed for Redis/cluster east-west traffic).
-	AllowVPCPeers    *bool           `json:"allow_vpc_peers,omitempty"`
-	SSHLoginBlocked  *bool           `json:"ssh_login_blocked,omitempty"`
+	AllowVPCPeers   *bool `json:"allow_vpc_peers,omitempty"`
+	SSHLoginBlocked *bool `json:"ssh_login_blocked,omitempty"`
 	// SSHSecureAccess enables the host SSH gateway + dashboard OTP. Nil means enabled.
-	SSHSecureAccess  *bool           `json:"ssh_secure_access,omitempty"`
+	SSHSecureAccess *bool `json:"ssh_secure_access,omitempty"`
 	// ConnectXJITMinutes is legacy; prefer ConnectXIdleMinutes.
 	ConnectXJITMinutes *int `json:"connectx_jit_minutes,omitempty"`
 	// ConnectXIdleMinutes is idle logout window: 5, 15, 30, or 60 (default 15).
@@ -145,16 +146,23 @@ type InstanceSpec struct {
 	// ConnectXRootLogin allows guest login as root via ConnectX. Nil means allowed.
 	ConnectXRootLogin *bool `json:"connectx_root_login,omitempty"`
 	// ConnectXZT is the full Zero Trust policy bag (session/access/commands/network/auth/files/audit).
-	ConnectXZT *ConnectXZeroTrust `json:"connectx_zt,omitempty"`
-	DeleteProtection bool            `json:"delete_protection,omitempty"`
-	OWASPProtection  map[string]bool   `json:"owasp_protection,omitempty"`
+	ConnectXZT       *ConnectXZeroTrust `json:"connectx_zt,omitempty"`
+	DeleteProtection bool               `json:"delete_protection,omitempty"`
+	OWASPProtection  map[string]bool    `json:"owasp_protection,omitempty"`
 	// WAFErrorPages maps HTTP status codes (e.g. "403") to custom HTML shown when Nginx returns that status.
-	WAFErrorPages    map[string]string `json:"waf_error_pages,omitempty"`
-	S3MountPath      string            `json:"s3_mount_path,omitempty"`
-	S3ConnectionID   string          `json:"s3_connection_id,omitempty"`
-	StorageMounts    []StorageMount  `json:"storage_mounts,omitempty"`
-	EFSMounts        []StorageMount  `json:"efs_mounts,omitempty"`
-	BackupID         string          `json:"backup_id,omitempty"`
+	WAFErrorPages  map[string]string `json:"waf_error_pages,omitempty"`
+	S3MountPath    string            `json:"s3_mount_path,omitempty"`
+	S3ConnectionID string            `json:"s3_connection_id,omitempty"`
+	StorageMounts  []StorageMount    `json:"storage_mounts,omitempty"`
+	EFSMounts      []StorageMount    `json:"efs_mounts,omitempty"`
+	BackupID       string            `json:"backup_id,omitempty"`
+	// SecondaryIPs are extra private addresses on eth0 (same /16 bridge).
+	SecondaryIPs []string `json:"secondary_ips,omitempty"`
+	// UserData runs once inside the guest on the first boot with Protection Mode off.
+	UserData string `json:"user_data,omitempty"`
+	// Tags and StopProtection are controller metadata; workers ignore them.
+	Tags           map[string]string `json:"tags,omitempty"`
+	StopProtection bool              `json:"stop_protection,omitempty"`
 }
 
 // StorageMount is a per-VPS host-backed persistent directory mounted in the guest.
@@ -245,56 +253,56 @@ type FirewallSpec struct {
 }
 
 type Operation struct {
-	DatabaseJobID   string             `json:"database_job_id,omitempty"`
-	KubernetesJobID string             `json:"kubernetes_job_id,omitempty"`
-	DockerJobID     string             `json:"docker_job_id,omitempty"`
-	Managed         *ManagedSpec       `json:"managed,omitempty"`
-	Execution       *Execution         `json:"execution,omitempty"`
-	ID              string             `json:"id"`
-	Action          string             `json:"action"`
-	InstanceID      string             `json:"instance_id"`
-	Spec            *InstanceSpec      `json:"spec,omitempty"` // create or update operation
-	S3Mount         *S3Mount           `json:"s3_mount,omitempty"`
-	UnmountS3       bool               `json:"unmount_s3,omitempty"`
-	VolumeID        string             `json:"volume_id,omitempty"`
-	VolumeName      string             `json:"volume_name,omitempty"`
-	VolumeLimitMB   int64              `json:"volume_limit_mb,omitempty"`
-	VolumeFile      *VolumeFileRequest   `json:"volume_file,omitempty"`
-	InstanceFile    *InstanceFileRequest `json:"instance_file,omitempty"`
-	ServiceName     string               `json:"service_name,omitempty"`
-	ServiceAction   string             `json:"service_action,omitempty"`
-	ServiceID       string             `json:"service_id,omitempty"`
-	BackupID        string             `json:"backup_id,omitempty"`
-	BackupArtifact  []byte             `json:"backup_artifact,omitempty"`
-	WorkerID        string             `json:"worker_id,omitempty"`
-	WAFCategory     string             `json:"waf_category,omitempty"`
-	WAFEnabled      bool               `json:"waf_enabled,omitempty"`
-	RootPassword    string             `json:"root_password,omitempty"`
-	Username        string             `json:"username,omitempty"` // guest login user (ConnectX / password verify)
-	Firewall        *FirewallSpec      `json:"firewall,omitempty"`
-	EFS             *EFSShare          `json:"efs,omitempty"`
-	ClusterNode     *ClusterNodeSpec   `json:"cluster_node,omitempty"`
-	SSHSessionID         string `json:"ssh_session_id,omitempty"`
-	ConnectXRelayURL     string `json:"connectx_relay_url,omitempty"`
-	ConnectXRelaySID     string `json:"connectx_relay_session_id,omitempty"`
-	ConnectXUsername     string `json:"connectx_username,omitempty"`
-	ConnectXRelaySSH     string `json:"connectx_relay_ssh,omitempty"`  // host:port SSH data plane
-	ConnectXHostKey      string `json:"connectx_host_key,omitempty"`   // relay SSH host key (wire base64)
-	StateGuardCommitID   string `json:"stateguard_commit_id,omitempty"`
-	StateGuardRestoreFrom string `json:"stateguard_restore_from,omitempty"` // inventory source commit for rollback/activate
+	DatabaseJobID         string               `json:"database_job_id,omitempty"`
+	KubernetesJobID       string               `json:"kubernetes_job_id,omitempty"`
+	DockerJobID           string               `json:"docker_job_id,omitempty"`
+	Managed               *ManagedSpec         `json:"managed,omitempty"`
+	Execution             *Execution           `json:"execution,omitempty"`
+	ID                    string               `json:"id"`
+	Action                string               `json:"action"`
+	InstanceID            string               `json:"instance_id"`
+	Spec                  *InstanceSpec        `json:"spec,omitempty"` // create or update operation
+	S3Mount               *S3Mount             `json:"s3_mount,omitempty"`
+	UnmountS3             bool                 `json:"unmount_s3,omitempty"`
+	VolumeID              string               `json:"volume_id,omitempty"`
+	VolumeName            string               `json:"volume_name,omitempty"`
+	VolumeLimitMB         int64                `json:"volume_limit_mb,omitempty"`
+	VolumeFile            *VolumeFileRequest   `json:"volume_file,omitempty"`
+	InstanceFile          *InstanceFileRequest `json:"instance_file,omitempty"`
+	ServiceName           string               `json:"service_name,omitempty"`
+	ServiceAction         string               `json:"service_action,omitempty"`
+	ServiceID             string               `json:"service_id,omitempty"`
+	BackupID              string               `json:"backup_id,omitempty"`
+	BackupArtifact        []byte               `json:"backup_artifact,omitempty"`
+	WorkerID              string               `json:"worker_id,omitempty"`
+	WAFCategory           string               `json:"waf_category,omitempty"`
+	WAFEnabled            bool                 `json:"waf_enabled,omitempty"`
+	RootPassword          string               `json:"root_password,omitempty"`
+	Username              string               `json:"username,omitempty"` // guest login user (ConnectX / password verify)
+	Firewall              *FirewallSpec        `json:"firewall,omitempty"`
+	EFS                   *EFSShare            `json:"efs,omitempty"`
+	ClusterNode           *ClusterNodeSpec     `json:"cluster_node,omitempty"`
+	SSHSessionID          string               `json:"ssh_session_id,omitempty"`
+	ConnectXRelayURL      string               `json:"connectx_relay_url,omitempty"`
+	ConnectXRelaySID      string               `json:"connectx_relay_session_id,omitempty"`
+	ConnectXUsername      string               `json:"connectx_username,omitempty"`
+	ConnectXRelaySSH      string               `json:"connectx_relay_ssh,omitempty"` // host:port SSH data plane
+	ConnectXHostKey       string               `json:"connectx_host_key,omitempty"`  // relay SSH host key (wire base64)
+	StateGuardCommitID    string               `json:"stateguard_commit_id,omitempty"`
+	StateGuardRestoreFrom string               `json:"stateguard_restore_from,omitempty"` // inventory source commit for rollback/activate
 }
 
 // ClusterNodeSpec configures a FileVPS member of a Cluster Services app (Redis first).
 type ClusterNodeSpec struct {
-	App          string   `json:"app"`
-	ClusterID    string   `json:"cluster_id"`
-	NodeID       string   `json:"node_id"`
-	Topology     string   `json:"topology"` // master_master | master_slave
-	Role         string   `json:"role"`     // primary | replica | member
-	DataDir      string   `json:"data_dir"`
-	Persistent   bool     `json:"persistent"`
-	PrimaryAddr  string   `json:"primary_addr,omitempty"`
-	MemberAddrs  []string `json:"member_addrs,omitempty"`
+	App         string   `json:"app"`
+	ClusterID   string   `json:"cluster_id"`
+	NodeID      string   `json:"node_id"`
+	Topology    string   `json:"topology"` // master_master | master_slave
+	Role        string   `json:"role"`     // primary | replica | member
+	DataDir     string   `json:"data_dir"`
+	Persistent  bool     `json:"persistent"`
+	PrimaryAddr string   `json:"primary_addr,omitempty"`
+	MemberAddrs []string `json:"member_addrs,omitempty"`
 }
 
 type OpResult struct {
@@ -423,15 +431,17 @@ type WorkerVolumeStatus struct {
 }
 
 type HeartbeatResponse struct {
-	DatabaseAcknowledged   []string        `json:"database_acknowledged,omitempty"`
-	KubernetesAcknowledged []string        `json:"kubernetes_acknowledged,omitempty"`
-	DockerAcknowledged     []string        `json:"docker_acknowledged,omitempty"`
-	Operations             []Operation     `json:"operations"`
-	S3MasterAddress        string          `json:"s3_master_address,omitempty"`
-	DNSHosts               []DNSHost       `json:"dns_hosts,omitempty"`
-	LogSources             []LogSourceSpec `json:"log_sources,omitempty"`
-	Firewalls              []FirewallSpec  `json:"firewalls,omitempty"`
-	EFSShares              []EFSShare      `json:"efs_shares,omitempty"`
+	DatabaseAcknowledged   []string    `json:"database_acknowledged,omitempty"`
+	KubernetesAcknowledged []string    `json:"kubernetes_acknowledged,omitempty"`
+	DockerAcknowledged     []string    `json:"docker_acknowledged,omitempty"`
+	Operations             []Operation `json:"operations"`
+	S3MasterAddress        string      `json:"s3_master_address,omitempty"`
+	DNSHosts               []DNSHost   `json:"dns_hosts,omitempty"`
+	// DNSResolver is the controller DNS for guests ("auto" = controller host:53); empty keeps public resolvers.
+	DNSResolver string          `json:"dns_resolver,omitempty"`
+	LogSources  []LogSourceSpec `json:"log_sources,omitempty"`
+	Firewalls   []FirewallSpec  `json:"firewalls,omitempty"`
+	EFSShares   []EFSShare      `json:"efs_shares,omitempty"`
 	// VRE is optional runtime config pushed when controller VRE gate is enabled.
 	VRE json.RawMessage `json:"vre,omitempty"`
 }

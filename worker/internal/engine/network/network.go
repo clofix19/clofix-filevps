@@ -112,6 +112,8 @@ func ensureBridge() error {
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644); err != nil {
 		return fmt.Errorf("enable IPv4 forwarding: %w", err)
 	}
+	// Guests pick BBR in their own netns only if the host kernel has it loaded.
+	_, _ = command("modprobe", "-q", "tcp_bbr")
 	return firewall()
 }
 
@@ -157,6 +159,11 @@ func (m *Manager) Setup(id string, pid int, spec proto.InstanceSpec) error {
 		{"nsenter", "-t", strconv.Itoa(pid), "-n", "ip", "link", "set", "eth0", "up"},
 		{"nsenter", "-t", strconv.Itoa(pid), "-n", "ip", "route", "replace", "default", "via", "10.231.0.1"},
 	}
+	for _, extra := range spec.SecondaryIPs {
+		if ValidGuestAddress(extra) && extra != address {
+			steps = append(steps, []string{"nsenter", "-t", strconv.Itoa(pid), "-n", "ip", "addr", "add", extra + "/16", "dev", "eth0"})
+		}
+	}
 	for _, step := range steps {
 		if _, err := command(step[0], step[1:]...); err != nil {
 			return err
@@ -166,6 +173,63 @@ func (m *Manager) Setup(id string, pid int, spec proto.InstanceSpec) error {
 		return err
 	}
 	cleanupLink = false
+	return nil
+}
+
+// ValidGuestAddress reports whether address can be assigned to a guest on cfbr0.
+func ValidGuestAddress(address string) bool {
+	parsed := net.ParseIP(address).To4()
+	_, network, _ := net.ParseCIDR(subnet)
+	return parsed != nil && network.Contains(parsed) && parsed[3] >= 2 && !(parsed[2] == 255 && parsed[3] == 255)
+}
+
+// ChangeAddress moves a running guest's eth0 from oldIP to newIP without restarting it.
+func (m *Manager) ChangeAddress(pid int, oldIP, newIP string) error {
+	if pid <= 0 || !ValidGuestAddress(newIP) {
+		return fmt.Errorf("invalid instance network settings")
+	}
+	ns := []string{"nsenter", "-t", strconv.Itoa(pid), "-n", "ip"}
+	if _, err := command(ns[0], append(ns[1:], "addr", "replace", newIP+"/16", "dev", "eth0")...); err != nil {
+		return err
+	}
+	if oldIP != "" && oldIP != newIP {
+		_, _ = command(ns[0], append(ns[1:], "addr", "del", oldIP+"/16", "dev", "eth0")...)
+	}
+	if _, err := command(ns[0], append(ns[1:], "route", "replace", "default", "via", "10.231.0.1")...); err != nil {
+		return err
+	}
+	_, _ = command("ip", "neigh", "flush", "dev", bridgeName, "to", newIP)
+	if oldIP != "" {
+		_, _ = command("ip", "neigh", "flush", "dev", bridgeName, "to", oldIP)
+	}
+	return nil
+}
+
+// SyncSecondaryAddresses adds and removes extra eth0 addresses on a running guest.
+func (m *Manager) SyncSecondaryAddresses(pid int, previous, next []string) error {
+	if pid <= 0 {
+		return fmt.Errorf("invalid instance network settings")
+	}
+	keep := map[string]bool{}
+	for _, ip := range next {
+		if !ValidGuestAddress(ip) {
+			return fmt.Errorf("invalid secondary address %q", ip)
+		}
+		keep[ip] = true
+	}
+	ns := []string{"nsenter", "-t", strconv.Itoa(pid), "-n", "ip"}
+	for _, ip := range previous {
+		if !keep[ip] {
+			_, _ = command(ns[0], append(ns[1:], "addr", "del", ip+"/16", "dev", "eth0")...)
+			_, _ = command("ip", "neigh", "flush", "dev", bridgeName, "to", ip)
+		}
+	}
+	for _, ip := range next {
+		if _, err := command(ns[0], append(ns[1:], "addr", "replace", ip+"/16", "dev", "eth0")...); err != nil {
+			return err
+		}
+		_, _ = command("ip", "neigh", "flush", "dev", bridgeName, "to", ip)
+	}
 	return nil
 }
 

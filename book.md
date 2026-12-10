@@ -244,6 +244,7 @@ CKS is the Kubernetes product in the console (`/kubernetes`, also `/cks`).
 | Ops | etcd backup/restore, rolling upgrade, HA 3 or 5 control planes; production-gate note on HA & backups |
 | DNS | Automatic `*.cks.` names for the cluster, Services and Ingresses |
 | Billing | CKS control-plane unit + node CPU/RAM/disk; attached LBs stay on the LB row |
+| Terminal & Files | Connect opens a browser shell with `kubectl` and a Commands menu (Help, Cluster, Workloads, Networking, Config, Storage, Autoscaling, Manage, Shell); right-side Files panel with edit, upload/download, rename, move, delete |
 
 **Hard limits (read before you buy Kubernetes)**
 
@@ -251,7 +252,8 @@ CKS is the Kubernetes product in the console (`/kubernetes`, also `/cks`).
 - CKS nodes are **dedicated worker machines**, not FileVPS.
 - The Kubernetes API stays on the worker. CloFix does **not** publish `6443` on the public internet.
 - `production_ready` stays **false** until live kubeadm HA is opted in on a real kubeadm host. Local Compose uses a **lab executor** (`CLOFIX_KUBERNETES_FAKE=1`) so the console can be demonstrated; that is not production Kubernetes. Do not point the Compose worker at public DNS only (`8.8.8.8`) - that breaks Docker service discovery (`admin`) and stalls heartbeats / CKS readiness.
-- No pod exec/terminal, no public kube-apiserver, Flannel not Cilium.
+- No pod exec button in the console (use `kubectl exec` from the cluster terminal), no public kube-apiserver, Flannel not Cilium.
+- The cluster terminal is a shell on the CKS worker host and its Files explorer is rooted at the host `/`. Give console access only to cluster operators.
 
 Think of CKS as **“EKS-shaped ops on CloFix workers”**, not “Kubernetes inside every cheap VPS”.
 
@@ -376,7 +378,7 @@ Runtime (operator-enabled workers only): dedicated project containers, private n
 
 ### 8.1 DNS Service (`/dns`)
 
-Controller zone (default **`clofix.internal`**). This is CloFix DNS, not a public anycast network. The controller answers the zone on `127.0.0.1:53` (and HTTP names on `127.0.0.1:80` in lab). Download a **BIND-style zone file** to point your real nameservers at it. Optional **publish address** fills ALB records that have no allocated IP.
+Controller zone (default **`clofix.internal`**). This is CloFix DNS, not a public anycast network. The controller answers the zone on `127.0.0.1:53` (and HTTP names on `127.0.0.1:80` in lab). A **BIND-style zone file** is available from the API (`GET /api/dns/zonefile`) to point your real nameservers at it. Optional **publish address** fills ALB records that have no allocated IP.
 
 **Automatic records** (toggles on Zone settings): FileVPS, load balancers, **CKS clusters**, databases, managed apps, workers. Names look like `{id}.{service}.{zone}` plus CKS Service/Ingress names. CKS-attached LBs also get `{service}.{cluster}.cks.{zone}` aliases.
 

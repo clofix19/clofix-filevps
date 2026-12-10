@@ -186,7 +186,8 @@ func (s *Service) SubmitPairing(key, sourceIP, clientID string) (pairing.Record,
 		return pairing.Record{}, sshsecure.Challenge{}, pairing.ErrExpired
 	}
 	if rec.Status == "used" || rec.Status == "pending" {
-		return pairing.Record{}, sshsecure.Challenge{}, pairing.ErrUsed
+		// Record is returned so the caller can tell the client when/how it was consumed.
+		return rec, sshsecure.Challenge{}, pairing.ErrUsed
 	}
 	// One-time CF-… key. After first successful pair, burned.
 	if !pairing.MatchHash(Pepper(), key, rec.TokenHash) {

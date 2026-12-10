@@ -12,6 +12,7 @@
       <a href="#detail-stateguard" data-settings-link aria-controls="detail-stateguard"><strong>StateGuard</strong><span>Trusted state · capture · diff</span></a>
       <a href="#detail-services" data-settings-link aria-controls="detail-services"><strong>Services</strong><span>Installed application processes</span></a>
       <a href="#detail-backups" data-settings-link aria-controls="detail-backups"><strong>Backups</strong><span>Snapshots of this VPS</span></a>
+      <a href="#detail-automation" data-settings-link aria-controls="detail-automation"><strong>Automation</strong><span>Tags · schedules · alarms · clone</span></a>
       <a href="#detail-security" data-settings-link aria-controls="detail-security"><strong>Security</strong><span>Protection · shell block · quarantine</span></a>
       <a href="#detail-ports" data-settings-link aria-controls="detail-ports"><strong>Networking</strong><span>Port maps and security group</span></a>
     </nav>
@@ -178,9 +179,9 @@
                   <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
                 </button>
                 <span class="muted" id="vps-term-pane-note">root@guest</span>
-              </div>
-            </div>
-            <div id="vps-term-login" class="vps-term-login">
+          </div>
+        </div>
+        <div id="vps-term-login" class="vps-term-login">
               <input type="hidden" id="vps-term-method" value="password">
               <div class="vps-term-gate">
                 <p class="vps-term-gate-kicker">Authenticate</p>
@@ -248,7 +249,7 @@
               <div class="vps-files-drop" id="vps-files-drop">
                 <div class="vps-fe-list" id="vps-files-list" role="listbox" aria-label="Directory listing"></div>
                 <div class="vps-fe-drop-hint" id="vps-files-drop-hint" hidden>Drop files or folders to upload here</div>
-              </div>
+          </div>
               <div class="message" id="vps-files-message" role="status"></div>
             </div>
           </aside>
@@ -704,6 +705,28 @@
         <div class="table-wrap" style="margin-top:14px"><table id="detail-backups-table"></table></div>
         <p class="muted" id="detail-backups-note">Only backups for this VPS are listed here.</p>
       </div>
+      <div class="panel settings-section" id="detail-automation" data-settings-panel aria-labelledby="detail-heading-automation" hidden>
+        <div class="section-head"><div><p class="eyebrow">Automation</p><h2 id="detail-heading-automation" tabindex="-1">Automation</h2><p>Tags, scheduled actions, alarms, clones and launch templates for this VPS. Schedules use UTC.</p></div></div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Clone and templates</h3><p>A clone copies size, image, VPC, tags, user data and firewall rules and gets its own private IP. <strong>With data</strong> also copies the disk: a running VPS is stopped briefly for a consistent backup.</p></div></div>
+          <div class="inline-fields"><button class="secondary" id="auto-clone" type="button">Clone (spec only)</button><button class="secondary" id="auto-clone-data" type="button">Clone with data</button><button class="secondary" id="auto-template" type="button">Save as launch template</button><span class="message" id="auto-clone-message" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Tags</h3><p>Key/value labels. Search the instances list with <code>key=value</code>. Up to 50 tags.</p></div></div>
+          <div class="table-wrap"><table id="auto-tags-table"></table></div>
+          <div class="inline-fields" style="margin-top:8px"><input class="field" id="auto-tag-key" maxlength="128" placeholder="Key (env)"><input class="field" id="auto-tag-value" maxlength="256" placeholder="Value (prod)"><button class="secondary" id="auto-tag-add" type="button">Add tag</button><span class="message" id="auto-tags-message" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Scheduled actions</h3><p>Start, stop, restart or back up on a 5-field cron in UTC, e.g. <code>0 2 * * *</code> = every day 02:00 UTC. Scheduled backups stop a running VPS briefly and keep the newest N copies.</p></div></div>
+          <div class="table-wrap"><table id="auto-schedules-table"></table></div>
+          <div class="inline-fields" style="margin-top:8px"><select class="field" id="auto-sch-action"><option value="stop">Stop</option><option value="start">Start</option><option value="restart">Restart</option><option value="backup">Backup</option></select><input class="field" id="auto-sch-cron" placeholder="0 2 * * *" style="max-width:150px"><input class="field" id="auto-sch-retain" type="number" min="1" max="90" value="7" title="Backups to keep" style="max-width:90px" hidden><button class="secondary" id="auto-sch-add" type="button">Add schedule</button><span class="message" id="auto-sch-message" role="status" aria-live="polite"></span></div>
+        </div>
+        <div class="security-setting">
+          <div class="section-head"><div><h3>Alarms</h3><p>Watch CPU, memory, disk (percent) or network (MB/s). When the condition holds for the full duration the alarm notifies its channels and can stop or restart the VPS. Channels come from <a href="/health-checks">Health checks</a>.</p></div></div>
+          <div class="table-wrap"><table id="auto-alarms-table"></table></div>
+          <div class="inline-fields" style="margin-top:8px;flex-wrap:wrap"><input class="field" id="auto-alm-name" maxlength="80" placeholder="Alarm name" style="max-width:160px"><select class="field" id="auto-alm-metric"></select><select class="field" id="auto-alm-op"><option value="&gt;">&gt;</option><option value="&lt;">&lt;</option></select><input class="field" id="auto-alm-threshold" type="number" min="0" step="0.1" value="80" style="max-width:90px"><input class="field" id="auto-alm-minutes" type="number" min="1" max="1440" value="5" title="Minutes" style="max-width:80px"><select class="field" id="auto-alm-action"><option value="none">Notify only</option><option value="restart">Notify + restart</option><option value="stop">Notify + stop</option></select><select class="field" id="auto-alm-channels" multiple size="2" style="min-width:160px"></select><button class="secondary" id="auto-alm-add" type="button">Add alarm</button><span class="message" id="auto-alm-message" role="status" aria-live="polite"></span></div>
+        </div>
+      </div>
       <div class="panel settings-section protection-panel" id="detail-security" data-settings-panel aria-labelledby="detail-heading-security" hidden>
         <div class="section-head"><div><p class="eyebrow">CloFix Security</p><h2 id="detail-heading-security" tabindex="-1">Protection Mode</h2><p id="protection-status">Protected root filesystem</p></div><span id="protection-badge" class="badge">Enabled</span></div>
         <p class="muted">When enabled, the guest root filesystem is read-only. <code>/run</code>, <code>/tmp</code>, <code>/var/log</code>, and APT indexes/cache use temporary storage and are cleared on restart. Package installs and persistent changes require disabling Protection Mode. ConnectX / Terminal still work when Secure Access is on.</p>
@@ -712,6 +735,7 @@
         <p class="message" id="protection-message" role="status" aria-live="polite"></p>
         <div class="security-setting"><div class="section-head"><div><h3>Shell Access Block</h3><p id="ssh-block-status">Shell access is allowed</p></div><span id="ssh-block-badge" class="badge">Disabled</span></div><p class="muted">Blocks browser Terminal (root password) and ConnectX pairing/attach for this VPS. Use during incidents. Existing sessions may remain until closed.</p><div class="inline-fields"><button class="secondary" id="ssh-block-toggle" type="button">Block shell access</button><span class="message" id="ssh-block-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-setting"><div class="section-head"><div><h3>VPS Delete Protection</h3><p id="delete-protection-status">Deletion requires this protection to be disabled</p></div><span id="delete-protection-badge" class="badge">Disabled</span></div><p class="muted">Prevents VPS deletion through the CloFix admin API. Disable this setting here before deleting the VPS.</p><div class="inline-fields"><button class="secondary" id="delete-protection-toggle" type="button">Enable Delete Protection</button><span class="message" id="delete-protection-message"></span></div></div>
+        <div class="security-setting"><div class="section-head"><div><h3>VPS Stop Protection</h3><p id="stop-protection-status">Stop is allowed</p></div><span id="stop-protection-badge" class="badge">Disabled</span></div><p class="muted">Blocks Stop from the dashboard, API, schedules and alarms. Restart is still allowed.</p><div class="inline-fields"><button class="secondary" id="stop-protection-toggle" type="button">Enable Stop Protection</button><span class="message" id="stop-protection-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-setting"><div class="section-head"><div><h3>Terminal password lock</h3><p id="ssh-key-only-status">Terminal root-password login policy</p></div><span id="ssh-key-only-badge" class="badge">Disabled</span></div><p class="muted">When locked, browser Terminal root-password login is disabled (<code>password_auth=false</code>). Unlock by setting a new root password under Terminal, or toggle Allow here. ConnectX pairing keys are separate.</p><div class="inline-fields"><button class="secondary" id="ssh-key-only-toggle" type="button">Lock Terminal password</button><span class="message" id="ssh-key-only-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-setting"><div class="section-head"><div><h3>Network Quarantine</h3><p id="quarantine-status">Not quarantined</p></div><span id="quarantine-badge" class="badge">Off</span></div><p class="muted">Applies Protection Mode, Shell Access Block, and Delete Protection together, then restricts inbound firewall rules. Use Security Modes below for other posture templates.</p><div class="inline-fields"><button class="danger" id="quarantine-toggle" type="button">Quarantine VPS</button><span class="message" id="quarantine-message" role="status" aria-live="polite"></span></div></div>
         <div class="security-modes-panel">
@@ -728,6 +752,7 @@
       </div>
       <div class="panel settings-section" id="detail-ports" data-settings-panel aria-labelledby="detail-heading-ports" hidden>
         <h2 id="detail-heading-ports" tabindex="-1">Networking</h2>
+        <div class="security-setting"><div class="section-head"><div><h3>Private IP and VPC</h3><p id="detail-network-summary" class="muted">Change the primary private IP, add secondary IPs or move this VPS to another VPC.</p></div><button class="secondary" id="detail-network-edit" type="button">Change IP / VPC</button></div></div>
         <p class="muted">HTTP 80 and HTTPS 443 are CloFix-managed maps (host ports follow the published slot). Shell access is ConnectX only — guest 22 is not listed or published here. Edit republishes; Delete unpublishes host DNAT. Custom guest ports can be added, edited, or deleted.</p>
         <div class="form-block">
           <form class="port-form" id="port-form">

@@ -62,6 +62,12 @@ func (s *Server) serveNamedHTTP(w http.ResponseWriter, r *http.Request) {
 		req.Host = r.Host
 		req.Header.Del("X-Forwarded-For")
 		req.Header.Del("Forwarded")
+		proto := "http"
+		if r.TLS != nil {
+			proto = "https"
+		}
+		req.Header.Set("X-Forwarded-Proto", proto)
+		req.Header.Set("X-Forwarded-Host", r.Host)
 	}
 	proxy.Transport = &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext, ResponseHeaderTimeout: 30 * time.Second, DisableKeepAlives: true}
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -84,9 +90,19 @@ func canonicalCloFixName(host string) string {
 
 func (s *Server) namedLoadBalancer(host string) (string, bool) {
 	host = canonicalCloFixName(host)
-	if host == "" || s.balancers == nil {
+	if host == "" || s.balancers == nil || s.dnsUnverifiedName(host) {
 		return "", false
 	}
+	if id, ok := s.namedLoadBalancerDirect(host); ok {
+		return id, true
+	}
+	if mirrored, _, _ := s.dnsMirrorName(host); mirrored != "" {
+		return s.namedLoadBalancerDirect(mirrored)
+	}
+	return "", false
+}
+
+func (s *Server) namedLoadBalancerDirect(host string) (string, bool) {
 	_ = s.refreshDNS()
 	s.dns.Lock()
 	zone := s.dns.Zone.Domain
@@ -97,6 +113,9 @@ func (s *Server) namedLoadBalancer(host string) (string, bool) {
 		}
 	}
 	s.dns.Unlock()
+	if rec, ok := s.certificateBinding(host); ok && rec.Target == "alb" {
+		ids = append(ids, rec.ResourceID)
+	}
 	s.balancers.Lock()
 	defer s.balancers.Unlock()
 	for _, id := range ids {
@@ -118,9 +137,19 @@ func (s *Server) namedLoadBalancer(host string) (string, bool) {
 
 func (s *Server) namedHTTPPort(host string) (int, bool) {
 	host = canonicalCloFixName(host)
-	if host == "" {
+	if host == "" || s.dnsUnverifiedName(host) {
 		return 0, false
 	}
+	if p, ok := s.namedHTTPPortDirect(host); ok {
+		return p, true
+	}
+	if mirrored, _, _ := s.dnsMirrorName(host); mirrored != "" {
+		return s.namedHTTPPortDirect(mirrored)
+	}
+	return 0, false
+}
+
+func (s *Server) namedHTTPPortDirect(host string) (int, bool) {
 	_ = s.refreshDNS()
 	s.dns.Lock()
 	recs := make([]dnsRecord, 0, 2)
@@ -151,6 +180,9 @@ func (s *Server) namedHTTPPort(host string) (int, bool) {
 			}
 		}
 		s.dns.Unlock()
+	}
+	if len(recs) == 0 {
+		return s.certificateHTTPPort(host)
 	}
 	return 0, false
 }

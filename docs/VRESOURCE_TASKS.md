@@ -38,6 +38,10 @@ Track completion against the CloFix VRE plan. Mark items done only after code + 
 - [x] Guest /proc/stat from cgroup cpu.stat
 - [x] Guest /sys/devices/system/cpu for nproc/lscpu
 - [x] Heartbeat refresh of guest visibility overlays
+- [x] In-place rewrite of bind-mounted proc files (rename left guests on a stale inode)
+- [x] Per-VPS `cpuset.cpus` so `nproc` / `sched_getaffinity` match vCPU
+- [x] ConnectX terminal sessions placed in the VPS cgroup
+- [x] Dashboard RAM excludes page cache (`free`-style used)
 
 ## Phase 7 — Optimizer
 

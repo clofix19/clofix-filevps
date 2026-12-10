@@ -146,12 +146,22 @@ Opaque `CF-<TOKEN><ROUTE>` (example route suffix `C9X1`). See `connectx/pairing/
 
 After OTP, `clofix` prompts for a **real guest system user and password** (`/etc/shadow` verify on the worker). Guest passwords and OTPs are **never written to audit logs**. Root is allowed by default; operators can disable **Root user login** under ConnectX → Zero Trust policy. Escalating IP lockout applies on failed pair/login; operators can Allow from ConnectX.
 
+A wrong or empty username/password does **not** close the client: `clofix` shows the error (`invalid username or password (N attempts left)`) and prompts again on the same OTP session. Root-disabled, allowlist and transient password-check errors (queue/timeout, HTTP 503) also re-prompt. After **5 wrong logins** the admin revokes the session (`connectx.login.fail` audit, then revoke reason `too many failed guest logins`) and the client exits with "generate a new pairing key in FileVPS → ConnectX".
+
+### Guest shell resources
+
+The worker starts the guest shell (`nsenter` + PTY) inside the VPS cgroup. Everything run from a ConnectX session counts against the VPS RAM/CPU/PID limits and sees the plan's CPU count (`nproc`) and RAM (`free`). See [vps-guest-runtime.md](vps-guest-runtime.md).
+
+### VPS Details terminal and Files panel
+
+The in-browser Terminal on VPS Details (`#detail-terminal`) has a right-side **Files** panel. The folder icon in the terminal header opens/closes it; the icon in the Files header hides it. Actions: browse, open/edit/save, new file/folder, upload, download, delete, **Rename** (move within the same folder), **Move**, right-click context menu, `F2` = rename, `Delete` = delete. CKS clusters have the same terminal + Files system (see [cks.md](cks.md)).
+
 ### Session lifetime
 
 | Phase | Rule |
 |-------|------|
 | Pairing key unused | **5 minutes**, then auto-delete |
-| Pairing key use | **One person / one-time** — first successful pair burns the key |
+| Pairing key use | **One person / one-time** — the first submit burns the key, even if OTP is never completed (Ctrl-C, timeout, policy deny). Reuse returns `409` with when it was used; generate a new key. Used keys are purged when their 5-minute TTL ends, after which the key reads as invalid |
 | After login | No wall-clock kill from pairing; **idle logout** (default **15m**, UI: 5 / 15 / 30 / 60) — keystrokes extend the window on the relay |
 
 ---
@@ -383,5 +393,6 @@ clofix 'CF-…C9X1'
 | Admin pairing store | `admin/internal/connectx/` |
 | Secure session / idle / kill | `admin/internal/sshsecure/` |
 | UI (Zero Trust + deny list CRUD) | `admin/web/admin-ui/assets/ssh-secure.js`, `pages/details.html` (`#detail-ssh-secure`) |
-| Worker attach | `worker/internal/engine/lifecycle/connectx.go` |
+| Worker attach (PTY in VPS cgroup) | `worker/internal/engine/lifecycle/connectx.go` |
+| Browser Files panel | `admin/web/admin-ui/assets/vps-files.js`, `pages/details.html` |
 | Spec fields | `connectx_idle_minutes`, `connectx_max_sessions`, `connectx_bind_source_ip`, `connectx_root_login`, deny fields on `InstanceSpec` |

@@ -2,6 +2,8 @@ package lifecycle
 
 import (
 	"fmt"
+	"hash/fnv"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,6 +228,30 @@ func (e *Engine) writeGuestMeminfo(m *Meta) error {
 
 func (e *Engine) writeGuestCPUInfo(m *Meta) error {
 	return e.writeGuestVisibility(m)
+}
+
+// guestCPUSet pins a VPS to ceil(vcpus) host CPUs so nproc/sched_getaffinity in the
+// guest match its plan. The start CPU is derived from the id to spread VPSes across the host.
+func (e *Engine) guestCPUSet(id string, vcpus float64) string {
+	if e.CG == nil {
+		return ""
+	}
+	host := e.CG.HostCPUs()
+	n := int(math.Ceil(vcpus))
+	if n < 1 {
+		n = 1
+	}
+	if len(host) == 0 || n >= len(host) {
+		return ""
+	}
+	h := fnv.New32a()
+	h.Write([]byte(id))
+	start := int(h.Sum32() % uint32(len(host)))
+	picked := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		picked = append(picked, strconv.Itoa(host[(start+i)%len(host)]))
+	}
+	return strings.Join(picked, ",")
 }
 
 func (e *Engine) writeGuestVisibility(m *Meta) error {

@@ -55,18 +55,18 @@ type ContainerSpec struct {
 	WorkDir       string            `json:"workdir,omitempty"`
 	User          string            `json:"user,omitempty"`
 	ReadOnlyRoot  bool              `json:"read_only_root,omitempty"`
-	Privileged    bool              `json:"privileged,omitempty"` // rejected unless allow_privileged
+	Privileged    bool              `json:"privileged,omitempty"`   // rejected unless allow_privileged
 	HostNetwork   bool              `json:"host_network,omitempty"` // rejected
 	Domain        string            `json:"domain,omitempty"`
 }
 
 type VolumeMount struct {
-	VolumeID  string `json:"volume_id,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Target    string `json:"target"`
-	ReadOnly  bool   `json:"read_only,omitempty"`
-	Create    bool   `json:"create,omitempty"`
+	VolumeID string `json:"volume_id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+	Create   bool   `json:"create,omitempty"`
 }
 
 func (s ContainerSpec) ImageRef() string {
@@ -93,7 +93,106 @@ func (s ContainerSpec) ImageRef() string {
 	return img + ":" + tag
 }
 
+// Hardening relaxes Docker product security defaults. The zero value enforces every control,
+// so operations from controllers that do not send a policy stay fully hardened.
+type Hardening struct {
+	AllowPrivileged    bool `json:"allow_privileged,omitempty"`
+	AllowHostNetwork   bool `json:"allow_host_network,omitempty"`
+	AllowDockerSocket  bool `json:"allow_docker_socket,omitempty"`
+	KeepCapabilities   bool `json:"keep_capabilities,omitempty"`
+	AllowNewPrivileges bool `json:"allow_new_privileges,omitempty"`
+	AllowHostMounts    bool `json:"allow_host_mounts,omitempty"`
+	NoPIDsLimit        bool `json:"no_pids_limit,omitempty"`
+	NoLogLimits        bool `json:"no_log_limits,omitempty"`
+	AllowSwap          bool `json:"allow_swap,omitempty"`
+	// Opt-in controls: off unless set, because many images need a writable root or :latest.
+	ForceReadOnlyRoot   bool `json:"force_read_only_root,omitempty"`
+	RequirePinnedImages bool `json:"require_pinned_images,omitempty"`
+}
+
+// HardeningPIDsLimit is the per-container process cap while the PID limit control is enforced.
+const HardeningPIDsLimit = 1024
+
+// HostPathMount reports whether a mount source is a host filesystem path rather than a named volume.
+func HostPathMount(v VolumeMount) bool {
+	if v.VolumeID != "" {
+		return false
+	}
+	src := strings.TrimSpace(v.Source)
+	return strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.HasPrefix(src, ".")
+}
+
+// ImagePinned reports whether ref names a specific tag or digest (not :latest or untagged).
+func ImagePinned(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if strings.Contains(ref, "@sha256:") {
+		return true
+	}
+	name := ref
+	if i := strings.LastIndex(ref, "/"); i >= 0 {
+		name = ref[i+1:]
+	}
+	i := strings.LastIndex(name, ":")
+	return i >= 0 && name[i+1:] != "" && name[i+1:] != "latest"
+}
+
+var composeHostBindRe = regexp.MustCompile(`(?m)^\s*-\s*["']?(/|~)[^:\s]*:|^\s*source:\s*["']?/`)
+var composeImageRe = regexp.MustCompile(`(?m)^\s*image:\s*["']?([^"'\s#]+)`)
+
+// HardeningOf returns the operation's policy, or full hardening when none was sent.
+func HardeningOf(op Operation) Hardening {
+	if op.Hardening == nil {
+		return Hardening{}
+	}
+	return *op.Hardening
+}
+
+// ComposePolicyViolation returns the first Compose setting the policy forbids, or "".
+func ComposePolicyViolation(yaml string, h Hardening) string {
+	lower := strings.ToLower(yaml)
+	var bad []string
+	if !h.AllowPrivileged {
+		bad = append(bad, "privileged: true", "privileged:true", "pid: host", "pid:host", "ipc: host", "ipc:host", "devices:", "unconfined", "userns_mode: host", "uts: host")
+	}
+	if !h.KeepCapabilities {
+		bad = append(bad, "cap_add:")
+	}
+	if !h.AllowHostNetwork {
+		bad = append(bad, "network_mode: host", "network_mode:host", "network_mode: \"host\"")
+	}
+	if !h.AllowDockerSocket {
+		bad = append(bad, "docker.sock")
+	}
+	for _, b := range bad {
+		if strings.Contains(lower, b) {
+			return b
+		}
+	}
+	if !h.AllowHostMounts {
+		for _, line := range strings.Split(yaml, "\n") {
+			if h.AllowDockerSocket && strings.Contains(line, "docker.sock") {
+				continue
+			}
+			if composeHostBindRe.MatchString(line) {
+				return "host path volume"
+			}
+		}
+	}
+	if h.RequirePinnedImages {
+		for _, m := range composeImageRe.FindAllStringSubmatch(yaml, -1) {
+			if !ImagePinned(m[1]) {
+				return "unpinned image " + m[1]
+			}
+		}
+	}
+	return ""
+}
+
 func (s ContainerSpec) Validate() error {
+	return s.ValidateWith(Hardening{})
+}
+
+func (s ContainerSpec) ValidateWith(h Hardening) error {
 	if !ValidID("dck", s.ID) {
 		return fmt.Errorf("invalid container id")
 	}
@@ -103,8 +202,28 @@ func (s ContainerSpec) Validate() error {
 	if strings.TrimSpace(s.Image) == "" {
 		return fmt.Errorf("image is required")
 	}
-	if s.Privileged || s.HostNetwork {
-		return fmt.Errorf("privileged and host network are not allowed")
+	if s.Privileged && !h.AllowPrivileged {
+		return fmt.Errorf("privileged containers are blocked by Docker → Security → Hardening defaults")
+	}
+	if s.HostNetwork && !h.AllowHostNetwork {
+		return fmt.Errorf("host network mode is blocked by Docker → Security → Hardening defaults")
+	}
+	if h.RequirePinnedImages && !ImagePinned(s.ImageRef()) {
+		return fmt.Errorf("image %s is not pinned; use a specific tag or digest (Docker → Security → Hardening defaults)", s.ImageRef())
+	}
+	if !h.AllowHostMounts {
+		for _, v := range s.Volumes {
+			if HostPathMount(v) && !(h.AllowDockerSocket && strings.Contains(v.Source, "docker.sock")) {
+				return fmt.Errorf("host path mounts are blocked by Docker → Security → Hardening defaults; use a CloFix volume")
+			}
+		}
+	}
+	if !h.AllowDockerSocket {
+		for _, v := range s.Volumes {
+			if strings.Contains(v.Source, "docker.sock") || strings.Contains(v.Target, "docker.sock") {
+				return fmt.Errorf("docker.sock mounts are blocked by Docker → Security → Hardening defaults")
+			}
+		}
 	}
 	if s.RAMMB < 32 || s.RAMMB > 1048576 || math.IsNaN(s.CPU) || math.IsInf(s.CPU, 0) || s.CPU < 0.1 || s.CPU > 128 {
 		return fmt.Errorf("invalid resource limits")
@@ -161,29 +280,29 @@ type RegistryAuth struct {
 }
 
 type Operation struct {
-	JobID         string            `json:"job_id"`
-	Action        string            `json:"action"`
-	Container     *ContainerSpec    `json:"container,omitempty"`
-	Network       *NetworkSpec      `json:"network,omitempty"`
-	Volume        *VolumeSpec       `json:"volume,omitempty"`
-	Compose       *ComposeSpec      `json:"compose,omitempty"`
-	Image         string            `json:"image,omitempty"`
-	Registry      *RegistryAuth     `json:"registry,omitempty"`
-	ExecCommand   []string          `json:"exec_command,omitempty"`
-	LogTail       int               `json:"log_tail,omitempty"`
-	Scale         int               `json:"scale,omitempty"`
-	ServiceName   string            `json:"service_name,omitempty"`
-	GitURL        string            `json:"git_url,omitempty"`
-	GitBranch     string            `json:"git_branch,omitempty"`
-	GitToken      string            `json:"git_token,omitempty"`
-	GitUsername   string            `json:"git_username,omitempty"`
-	Dockerfile    string            `json:"dockerfile,omitempty"`
-	ComposeFile   string            `json:"compose_file,omitempty"` // for git-compose: docker-compose.yml
-	BuildContext  string            `json:"build_context,omitempty"`
-	BackupID      string            `json:"backup_id,omitempty"`
-	BackupDest    string            `json:"backup_dest,omitempty"`
-	EngineAction  string            `json:"engine_action,omitempty"` // install|start|stop|restart|upgrade
-	Env           map[string]string `json:"env,omitempty"`
+	JobID        string            `json:"job_id"`
+	Action       string            `json:"action"`
+	Container    *ContainerSpec    `json:"container,omitempty"`
+	Network      *NetworkSpec      `json:"network,omitempty"`
+	Volume       *VolumeSpec       `json:"volume,omitempty"`
+	Compose      *ComposeSpec      `json:"compose,omitempty"`
+	Image        string            `json:"image,omitempty"`
+	Registry     *RegistryAuth     `json:"registry,omitempty"`
+	ExecCommand  []string          `json:"exec_command,omitempty"`
+	LogTail      int               `json:"log_tail,omitempty"`
+	Scale        int               `json:"scale,omitempty"`
+	ServiceName  string            `json:"service_name,omitempty"`
+	GitURL       string            `json:"git_url,omitempty"`
+	GitBranch    string            `json:"git_branch,omitempty"`
+	GitToken     string            `json:"git_token,omitempty"`
+	GitUsername  string            `json:"git_username,omitempty"`
+	Dockerfile   string            `json:"dockerfile,omitempty"`
+	ComposeFile  string            `json:"compose_file,omitempty"` // for git-compose: docker-compose.yml
+	BuildContext string            `json:"build_context,omitempty"`
+	BackupID     string            `json:"backup_id,omitempty"`
+	BackupDest   string            `json:"backup_dest,omitempty"`
+	EngineAction string            `json:"engine_action,omitempty"` // install|start|stop|restart|upgrade
+	Env          map[string]string `json:"env,omitempty"`
 	// WAF edge proxy (OWASP CRS nginx/apache sidecar in front of a CloFix container or FileVPS).
 	WAFTargetID   string            `json:"waf_target_id,omitempty"`
 	WAFBackend    string            `json:"waf_backend,omitempty"`
@@ -194,6 +313,8 @@ type Operation struct {
 	WAFMode string `json:"waf_mode,omitempty"`
 	// WAFEngine: global|nginx|apache|wildfly|tomcat — catalog id for edge CRS proxy.
 	WAFEngine string `json:"waf_engine,omitempty"`
+	// Hardening is the controller's Docker security policy; nil means fully hardened.
+	Hardening *Hardening `json:"hardening,omitempty"`
 }
 
 // WAF engine catalog ids. Official OWASP CRS images are nginx/apache only;
@@ -323,18 +444,18 @@ type WAFEvent struct {
 
 // WAFStats summarizes recent ModSecurity audit + nginx access logs for one edge proxy.
 type WAFStats struct {
-	Hits        int        `json:"hits"`
-	Blocks      int        `json:"blocks"`
-	Attacks     int        `json:"attacks"`
-	UniqueIPs   int        `json:"unique_ips"`
-	TopIPs      []WAFCount `json:"top_ips,omitempty"`
-	TopURIs     []WAFCount `json:"top_uris,omitempty"`
-	TopAttacks  []WAFCount `json:"top_attacks,omitempty"`
-	Recent      []WAFEvent `json:"recent,omitempty"`
-	Sampled     int        `json:"sampled"`
-	Proxy       string     `json:"proxy,omitempty"`
-	At          time.Time  `json:"at"`
-	Error       string     `json:"error,omitempty"`
+	Hits       int        `json:"hits"`
+	Blocks     int        `json:"blocks"`
+	Attacks    int        `json:"attacks"`
+	UniqueIPs  int        `json:"unique_ips"`
+	TopIPs     []WAFCount `json:"top_ips,omitempty"`
+	TopURIs    []WAFCount `json:"top_uris,omitempty"`
+	TopAttacks []WAFCount `json:"top_attacks,omitempty"`
+	Recent     []WAFEvent `json:"recent,omitempty"`
+	Sampled    int        `json:"sampled"`
+	Proxy      string     `json:"proxy,omitempty"`
+	At         time.Time  `json:"at"`
+	Error      string     `json:"error,omitempty"`
 }
 
 type Result struct {
@@ -369,25 +490,25 @@ type ContainerInfo struct {
 }
 
 type ImageInfo struct {
-	ID         string   `json:"id"`
-	Repository string   `json:"repository,omitempty"`
-	Tag        string   `json:"tag,omitempty"`
-	Digest     string   `json:"digest,omitempty"`
-	Size       int64    `json:"size,omitempty"`
-	Created    string   `json:"created,omitempty"`
+	ID         string `json:"id"`
+	Repository string `json:"repository,omitempty"`
+	Tag        string `json:"tag,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Size       int64  `json:"size,omitempty"`
+	Created    string `json:"created,omitempty"`
 }
 
 type EngineInfo struct {
-	Ready     bool   `json:"ready"`
-	Version   string `json:"version,omitempty"`
+	Ready      bool   `json:"ready"`
+	Version    string `json:"version,omitempty"`
 	APIVersion string `json:"api_version,omitempty"`
-	OS        string `json:"os,omitempty"`
-	Arch      string `json:"arch,omitempty"`
-	RootDir   string `json:"root_dir,omitempty"`
-	DiskTotal uint64 `json:"disk_total,omitempty"`
-	DiskUsed  uint64 `json:"disk_used,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Host      string `json:"host,omitempty"`
+	OS         string `json:"os,omitempty"`
+	Arch       string `json:"arch,omitempty"`
+	RootDir    string `json:"root_dir,omitempty"`
+	DiskTotal  uint64 `json:"disk_total,omitempty"`
+	DiskUsed   uint64 `json:"disk_used,omitempty"`
+	Error      string `json:"error,omitempty"`
+	Host       string `json:"host,omitempty"`
 }
 
 type Status struct {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -167,6 +168,8 @@ type dockerStore struct {
 	Backups      map[string]dockerBackup      `json:"backups"`
 	Jobs         map[string]dockerJob         `json:"jobs"`
 	SecurityEvents []map[string]any           `json:"security_events,omitempty"`
+	Hardening    dock.Hardening               `json:"hardening"`
+	hardMu       sync.RWMutex
 	WorkerStatus map[string]dock.Status       `json:"-"`
 }
 
@@ -288,7 +291,10 @@ func (s *Server) dockerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/docker/deployments/{id}", s.auth(s.dockerGetDeployment))
 	mux.HandleFunc("GET /api/docker/metrics", s.auth(s.dockerMetrics))
 	mux.HandleFunc("GET /api/docker/security", s.auth(s.dockerSecurity))
+	mux.HandleFunc("PUT /api/docker/security/hardening", s.auth(s.dockerSaveHardening))
 	mux.HandleFunc("POST /api/docker/security/scan", s.auth(s.dockerSecurityScan))
+	mux.HandleFunc("GET /api/docker/security/scans/{id}", s.auth(s.dockerSecurityScanDetail))
+	mux.HandleFunc("DELETE /api/docker/security/scans/{id}", s.auth(s.dockerSecurityScanDelete))
 	mux.HandleFunc("POST /api/docker/applications/{id}/waf/install", s.auth(s.dockerWAFInstallApp))
 	mux.HandleFunc("POST /api/docker/applications/{id}/waf/uninstall", s.auth(s.dockerWAFUninstallApp))
 	mux.HandleFunc("POST /api/docker/applications/{id}/waf", s.auth(s.dockerWAFCategoryApp))
@@ -330,6 +336,10 @@ func (s *Server) queueDockerJob(workerID, owner, action string, op dock.Operatio
 		clone := *op.Container
 		clone.Env = resolved
 		op.Container = &clone
+	}
+	if op.Hardening == nil {
+		h := s.dockerPolicy()
+		op.Hardening = &h
 	}
 	d := s.docker
 	d.mu.Lock()
@@ -785,6 +795,8 @@ func (s *Server) dockerCreateContainer(w http.ResponseWriter, r *http.Request) {
 		Networks   []string          `json:"networks"`
 		Domain     string            `json:"domain"`
 		Health     *dock.HealthCheck `json:"health"`
+		Privileged  bool             `json:"privileged"`
+		HostNetwork bool             `json:"host_network"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		fail(w, 400, "invalid json")
@@ -812,8 +824,9 @@ func (s *Server) dockerCreateContainer(w http.ResponseWriter, r *http.Request) {
 		Env: in.Env, Ports: in.Ports, RestartPolicy: in.RestartPolicy, ReadOnlyRoot: in.ReadOnlyRoot,
 		User: in.User, Command: in.Command, Volumes: in.Volumes, Networks: in.Networks,
 		Domain: in.Domain, Health: in.Health, RAMMB: in.RAMMB, CPU: in.CPU,
+		Privileged: in.Privileged, HostNetwork: in.HostNetwork,
 	}
-	if err := spec.Validate(); err != nil {
+	if err := spec.ValidateWith(s.dockerPolicy()); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -954,7 +967,7 @@ func (s *Server) dockerUpdateContainer(w http.ResponseWriter, r *http.Request) {
 		spec.Command = in.Command
 	}
 	spec.Domain = in.Domain
-	if err := spec.Validate(); err != nil {
+	if err := spec.ValidateWith(s.dockerPolicy()); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -1326,7 +1339,7 @@ func (s *Server) dockerCreateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		yaml := mergeComposeExternalVolumes(in.ComposeYAML, in.Volumes)
-		if err := validateComposePolicy(yaml); err != nil {
+		if err := validateComposePolicy(yaml, s.dockerPolicy()); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
@@ -1435,7 +1448,7 @@ func (s *Server) dockerCreateApp(w http.ResponseWriter, r *http.Request) {
 		}
 		cid := dockerRandID("dck")
 		spec := dock.ContainerSpec{ID: cid, Name: in.Name, Image: in.Image, Tag: in.Tag, Owner: owner, Env: in.Env, Ports: in.Ports, Volumes: in.Volumes, RAMMB: in.RAMMB, CPU: in.CPU, RestartPolicy: in.RestartPolicy, Domain: in.Domain}
-		if err := spec.Validate(); err != nil {
+		if err := spec.ValidateWith(s.dockerPolicy()); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
@@ -1464,12 +1477,9 @@ func (s *Server) dockerCreateApp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 202, map[string]any{"application": app, "job": job})
 }
 
-func validateComposePolicy(yaml string) error {
-	lower := strings.ToLower(yaml)
-	for _, bad := range []string{"privileged: true", "privileged:true", "network_mode: host", "network_mode:host", "/var/run/docker.sock", "pid: host"} {
-		if strings.Contains(lower, bad) {
-			return fmt.Errorf("compose rejected by security policy (%s)", bad)
-		}
+func validateComposePolicy(yaml string, h dock.Hardening) error {
+	if bad := dock.ComposePolicyViolation(yaml, h); bad != "" {
+		return fmt.Errorf("compose rejected by security policy (%s)", bad)
 	}
 	if strings.TrimSpace(yaml) == "" {
 		return fmt.Errorf("compose yaml required")
@@ -1536,7 +1546,7 @@ func (s *Server) dockerUpdateApp(w http.ResponseWriter, r *http.Request) {
 			a.Spec.Volumes = in.Volumes
 			yaml = mergeComposeExternalVolumes(yaml, in.Volumes)
 		}
-		if err := validateComposePolicy(yaml); err != nil {
+		if err := validateComposePolicy(yaml, s.dockerPolicy()); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
@@ -1585,7 +1595,7 @@ func (s *Server) dockerUpdateApp(w http.ResponseWriter, r *http.Request) {
 		}
 		spec.Domain = a.Domain
 		spec.Name = a.Name
-		if err := spec.Validate(); err != nil {
+		if err := spec.ValidateWith(s.dockerPolicy()); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}
@@ -2063,18 +2073,219 @@ func (s *Server) dockerSecurity(w http.ResponseWriter, r *http.Request) {
 			"waf_error_pages": c.WAFErrorPages, "ports": c.Spec.Ports,
 		})
 	}
+	scans := []map[string]any{}
+	for _, j := range s.dockerScanJobsLocked(r, 20) {
+		scans = append(scans, dockerScanRow(j, false))
+	}
+	p, _ := s.authenticate(r)
 	writeJSON(w, 200, map[string]any{
-		"defaults": map[string]any{
-			"no_privileged": true, "no_host_network": true, "no_docker_socket": true,
-			"cap_drop_all": true, "no_new_privileges": true, "tenant_isolation": true,
-		},
+		"defaults": dockerHardeningView(s.dockerPolicy()),
+		"locked":   []string{"tenant_isolation"},
+		"can_edit": dockerPlatformAdmin(p),
 		"waf": map[string]any{
 			"engine": "OWASP CRS · nginx ModSecurity edge proxy",
 			"targets": targets,
 		},
 		"events":  d.SecurityEvents,
-		"scanner": "trivy (optional on worker)",
+		"scanner": dockerScannerNote(scans),
+		"scans":   scans,
 	})
+}
+
+var dockerScanImageRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,254}$`)
+
+type dockerScanSummary struct {
+	Status          string            `json:"status"`
+	Reason          string            `json:"reason,omitempty"`
+	Image           string            `json:"image"`
+	Scanner         string            `json:"scanner,omitempty"`
+	OS              string            `json:"os,omitempty"`
+	Counts          map[string]int    `json:"counts"`
+	Total           int               `json:"total"`
+	Fixable         int               `json:"fixable"`
+	Vulnerabilities []json.RawMessage `json:"vulnerabilities,omitempty"`
+	Truncated       bool              `json:"truncated,omitempty"`
+}
+
+// dockerScanRow is one scan job as shown on Docker → Security; detail adds the findings.
+func dockerScanRow(j dockerJob, detail bool) map[string]any {
+	row := map[string]any{"id": j.ID, "image": j.Op.Image, "worker_id": j.WorkerID, "state": j.State, "created": j.Created, "finished": j.Finished, "error": j.Error}
+	var sum dockerScanSummary
+	if len(j.ResultData) > 0 && json.Unmarshal(j.ResultData, &sum) == nil {
+		if !detail {
+			sum.Vulnerabilities = nil
+		}
+		row["result"] = sum
+	}
+	if detail && j.Logs != "" && j.State == "FAILED" {
+		row["logs"] = j.Logs
+	}
+	return row
+}
+
+// dockerScanJobsLocked returns the caller's scan jobs, newest first. Caller holds d.mu.
+func (s *Server) dockerScanJobsLocked(r *http.Request, limit int) []dockerJob {
+	var jobs []dockerJob
+	for _, j := range s.docker.Jobs {
+		if j.Action == "security-scan" && canAccessDocker(r, j.Owner) {
+			if j.Op.Image == "" && len(j.OpRaw) > 0 {
+				_ = json.Unmarshal(j.OpRaw, &j.Op)
+			}
+			jobs = append(jobs, j)
+		}
+	}
+	sort.Slice(jobs, func(a, b int) bool { return jobs[a].Created.After(jobs[b].Created) })
+	if len(jobs) > limit {
+		jobs = jobs[:limit]
+	}
+	return jobs
+}
+
+func dockerScannerNote(scans []map[string]any) string {
+	for _, sc := range scans {
+		sum, ok := sc["result"].(dockerScanSummary)
+		if !ok {
+			continue
+		}
+		if sum.Status == "unavailable" {
+			return "Trivy is not installed on the worker that ran the last scan. Rebuild or upgrade the worker."
+		}
+		if sum.Scanner != "" {
+			return "Image vulnerability scanner on the worker: " + sum.Scanner + "."
+		}
+	}
+	return "Image vulnerability scanner on the worker (Trivy). The first scan downloads the vulnerability database and can take a few minutes."
+}
+
+func (s *Server) dockerSecurityScanDetail(w http.ResponseWriter, r *http.Request) {
+	d := s.docker
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	j, ok := d.Jobs[r.PathValue("id")]
+	if !ok || j.Action != "security-scan" || !canAccessDocker(r, j.Owner) {
+		fail(w, 404, "scan not found")
+		return
+	}
+	if j.Op.Image == "" && len(j.OpRaw) > 0 {
+		_ = json.Unmarshal(j.OpRaw, &j.Op)
+	}
+	writeJSON(w, 200, dockerScanRow(j, true))
+}
+
+func (s *Server) dockerSecurityScanDelete(w http.ResponseWriter, r *http.Request) {
+	d := s.docker
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	id := r.PathValue("id")
+	j, ok := d.Jobs[id]
+	if !ok || j.Action != "security-scan" || !canAccessDocker(r, j.Owner) {
+		fail(w, 404, "scan not found")
+		return
+	}
+	if j.State == "QUEUED" || j.State == "RUNNING" {
+		fail(w, 409, "scan is still running; delete it after it finishes")
+		return
+	}
+	delete(d.Jobs, id)
+	if err := d.save(); err != nil {
+		d.Jobs[id] = j
+		fail(w, 500, err.Error())
+		return
+	}
+	s.audit(r, "docker.security.scan.delete", id, "success", map[string]any{"image": j.Op.Image})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) dockerPolicy() dock.Hardening {
+	s.docker.hardMu.RLock()
+	defer s.docker.hardMu.RUnlock()
+	return s.docker.Hardening
+}
+
+func dockerPlatformAdmin(p iamPrincipal) bool {
+	return p.Kind == "admin" || p.Role == "Full Administrator"
+}
+
+// dockerHardeningView reports each control as enforced (true) or disabled (false).
+func dockerHardeningView(h dock.Hardening) map[string]bool {
+	return map[string]bool{
+		"no_privileged": !h.AllowPrivileged, "no_host_network": !h.AllowHostNetwork,
+		"no_docker_socket": !h.AllowDockerSocket, "cap_drop_all": !h.KeepCapabilities,
+		"no_new_privileges": !h.AllowNewPrivileges, "tenant_isolation": true,
+		"no_host_mounts": !h.AllowHostMounts, "pids_limit": !h.NoPIDsLimit,
+		"log_limits": !h.NoLogLimits, "no_swap": !h.AllowSwap,
+		"read_only_root": h.ForceReadOnlyRoot, "pinned_images": h.RequirePinnedImages,
+	}
+}
+
+func (s *Server) dockerSaveHardening(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.authenticate(r)
+	if !ok || !dockerPlatformAdmin(p) {
+		fail(w, 403, "platform admin required to change Docker hardening defaults")
+		return
+	}
+	var in map[string]bool
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		fail(w, 400, "invalid json")
+		return
+	}
+	if v, ok := in["tenant_isolation"]; ok && !v {
+		fail(w, 400, "tenant isolation is always enforced")
+		return
+	}
+	d := s.docker
+	d.mu.Lock()
+	d.hardMu.Lock()
+	prev := d.Hardening
+	h := prev
+	set := func(key string, allow *bool) {
+		if v, ok := in[key]; ok {
+			*allow = !v
+		}
+	}
+	set("no_privileged", &h.AllowPrivileged)
+	set("no_host_network", &h.AllowHostNetwork)
+	set("no_docker_socket", &h.AllowDockerSocket)
+	set("cap_drop_all", &h.KeepCapabilities)
+	set("no_new_privileges", &h.AllowNewPrivileges)
+	set("no_host_mounts", &h.AllowHostMounts)
+	set("pids_limit", &h.NoPIDsLimit)
+	set("log_limits", &h.NoLogLimits)
+	set("no_swap", &h.AllowSwap)
+	if v, ok := in["read_only_root"]; ok {
+		h.ForceReadOnlyRoot = v
+	}
+	if v, ok := in["pinned_images"]; ok {
+		h.RequirePinnedImages = v
+	}
+	d.Hardening = h
+	d.hardMu.Unlock()
+	d.SecurityEvents = append(d.SecurityEvents, map[string]any{"at": time.Now().UTC(), "action": "hardening", "target": "docker", "detail": dockerHardeningSummary(h)})
+	if err := d.save(); err != nil {
+		d.hardMu.Lock()
+		d.Hardening = prev
+		d.hardMu.Unlock()
+		d.SecurityEvents = d.SecurityEvents[:len(d.SecurityEvents)-1]
+		d.mu.Unlock()
+		fail(w, 500, err.Error())
+		return
+	}
+	d.mu.Unlock()
+	s.audit(r, "docker.security.hardening", "docker", "success", dockerHardeningView(h))
+	writeJSON(w, 200, map[string]any{"defaults": dockerHardeningView(h), "locked": []string{"tenant_isolation"}, "can_edit": true})
+}
+
+func dockerHardeningSummary(h dock.Hardening) string {
+	var off []string
+	for _, k := range []string{"no_privileged", "no_host_network", "no_docker_socket", "cap_drop_all", "no_new_privileges", "no_host_mounts", "pids_limit", "log_limits", "no_swap", "read_only_root", "pinned_images"} {
+		if !dockerHardeningView(h)[k] {
+			off = append(off, k)
+		}
+	}
+	if len(off) == 0 {
+		return "all hardening controls enforced"
+	}
+	return "not enforced: " + strings.Join(off, ", ")
 }
 
 func dockerDefaultWAFPolicy() map[string]bool {
@@ -2544,6 +2755,11 @@ func (s *Server) dockerSecurityScan(w http.ResponseWriter, r *http.Request) {
 		WorkerID string `json:"worker_id"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&in)
+	in.Image = strings.TrimSpace(in.Image)
+	if !dockerScanImageRe.MatchString(in.Image) {
+		fail(w, 400, "enter an image reference such as nginx:1.27-alpine")
+		return
+	}
 	workerID, err := s.dockerPlace(128, 0.5, 512, in.WorkerID)
 	if err != nil {
 		fail(w, 409, err.Error())

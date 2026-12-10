@@ -3,6 +3,7 @@
 // Reverse-engineering model:
 //   - Binary / config may know discovery + trust anchor only (route e.g. cx01 → Admin).
 //   - Pairing token is never embedded; Admin stores HMAC only; agent never sees it.
+//
 // Prefer:  clofix cx01   then paste token interactively (avoids argv / shell history).
 package main
 
@@ -139,11 +140,17 @@ func main() {
 		fatal("relay: empty session_id")
 	}
 
+	// Re-prompt on wrong or empty credentials. The admin server caps failed
+	// guest logins per OTP session and closes the session at the limit.
 	var connOut map[string]any
-	for attempt := 1; attempt <= 3; attempt++ {
-		loginUser, loginPass, err := promptLogin(1)
+	for {
+		loginUser, loginPass, err := promptLogin()
 		if err != nil {
 			fatal("%v", err)
+		}
+		if loginUser == "" || loginPass == "" {
+			fmt.Fprintln(os.Stderr, "username and password required — try again")
+			continue
 		}
 		connOut, err = postJSON(adminURL+"/v1/connectx/connect", map[string]string{
 			"session_id": sessionID, "relay_session_id": relaySID, "relay_url": relayURL,
@@ -153,9 +160,13 @@ func main() {
 			break
 		}
 		fmt.Fprintf(os.Stderr, "clofix: %v\n", err)
-		if attempt == 3 {
+		if closed, _ := connOut["session_closed"].(bool); closed {
 			fatal("login failed")
 		}
+		if !loginRetryable(err) {
+			fatal("login failed")
+		}
+		fmt.Fprintln(os.Stderr)
 	}
 	ok("Login accepted")
 	ok("Secure transport established")
@@ -229,28 +240,36 @@ func promptOTP(label string) (string, error) {
 	return prompt("")
 }
 
-func promptLogin(maxTries int) (user, pass string, err error) {
-	if maxTries < 1 {
-		maxTries = 1
+// promptLogin reads one username/password pair; empty values are returned as-is
+// so the caller can re-prompt. Errors are only for closed stdin / terminal failures.
+func promptLogin() (user, pass string, err error) {
+	fmt.Fprintln(os.Stderr, "Login required")
+	user, err = prompt("Username: ")
+	if err != nil {
+		return "", "", err
 	}
-	for i := 0; i < maxTries; i++ {
-		fmt.Fprintln(os.Stderr, "Login required")
-		user, err = prompt("Username: ")
-		if err != nil {
-			return "", "", err
-		}
-		user = strings.TrimSpace(user)
-		pass, err = promptOTP("Password: ")
-		if err != nil {
-			return "", "", err
-		}
-		pass = strings.TrimSpace(pass)
-		if user != "" && pass != "" {
-			return user, pass, nil
-		}
-		fmt.Fprintln(os.Stderr, "username and password required")
+	pass, err = promptOTP("Password: ")
+	if err != nil {
+		return "", "", err
 	}
-	return "", "", fmt.Errorf("login failed")
+	return strings.TrimSpace(user), strings.TrimSpace(pass), nil
+}
+
+// loginRetryable reports whether a /connect failure should re-prompt for
+// credentials. Wrong password, or a username blocked by policy (another user may
+// be allowed), re-prompts; session-level denials (schedule, IP, expired) end the client.
+func loginRetryable(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{
+		"invalid username or password", "enter vps username and password",
+		"password check timed out", "could not queue password check",
+		"root login is disabled", "guest user is not on the allowlist",
+	} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func discover(base, route string) (discovery.Response, error) {
@@ -293,14 +312,15 @@ func postJSON(u string, body any) (map[string]any, error) {
 	if out == nil {
 		out = map[string]any{}
 	}
+	// On error the decoded body is still returned so callers can read flags such as session_closed.
 	if resp.StatusCode >= 300 {
 		if msg, ok := out["error"].(string); ok && strings.TrimSpace(msg) != "" {
-			return nil, fmt.Errorf("%s", strings.TrimSpace(msg))
+			return out, fmt.Errorf("%s", strings.TrimSpace(msg))
 		}
 		if msg, ok := out["message"].(string); ok && strings.TrimSpace(msg) != "" {
-			return nil, fmt.Errorf("%s", strings.TrimSpace(msg))
+			return out, fmt.Errorf("%s", strings.TrimSpace(msg))
 		}
-		return nil, fmt.Errorf("request failed (%s)", resp.Status)
+		return out, fmt.Errorf("request failed (%s)", resp.Status)
 	}
 	return out, nil
 }

@@ -322,6 +322,9 @@ func (s *Server) usedGuestIPs(instances []store.Instance) map[string]bool {
 		if instance.Spec.IPAddress != "" {
 			used[instance.Spec.IPAddress] = true
 		}
+		for _, ip := range instance.Spec.SecondaryIPs {
+			used[ip] = true
+		}
 	}
 	if s.applications != nil {
 		s.applications.Lock()

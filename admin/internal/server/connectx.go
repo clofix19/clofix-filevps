@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -131,14 +133,14 @@ func (s *Server) putConnectXPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		ZT            *proto.ConnectXZeroTrust `json:"zt"`
-		IdleMinutes   *int                     `json:"idle_minutes"`
-		JITMinutes    *int                     `json:"jit_minutes"`
-		MaxSessions   *int                     `json:"max_sessions"`
-		BindSourceIP  *bool                    `json:"bind_source_ip"`
-		DenyProfile   string                   `json:"deny_profile"`
-		DenyExtra     []string                 `json:"deny_extra"`
-		RootLogin     *bool                    `json:"root_login"`
+		ZT           *proto.ConnectXZeroTrust `json:"zt"`
+		IdleMinutes  *int                     `json:"idle_minutes"`
+		JITMinutes   *int                     `json:"jit_minutes"`
+		MaxSessions  *int                     `json:"max_sessions"`
+		BindSourceIP *bool                    `json:"bind_source_ip"`
+		DenyProfile  string                   `json:"deny_profile"`
+		DenyExtra    []string                 `json:"deny_extra"`
+		RootLogin    *bool                    `json:"root_login"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&in); err != nil {
 		fail(w, http.StatusBadRequest, "invalid body")
@@ -389,6 +391,20 @@ func (s *Server) deleteConnectXPairing(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"deleted": pid})
 }
 
+// pairingUsedMessage explains a one-time key that was already consumed. A key
+// becomes "pending" on first submit, so an attempt abandoned before OTP also burns it.
+func pairingUsedMessage(rec pairing.Record) string {
+	const next = " — each key works once; generate a new pairing key in FileVPS → ConnectX"
+	at := ""
+	if rec.UsedAt != nil {
+		at = " at " + rec.UsedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	if rec.Status == "pending" {
+		return "pairing key already submitted" + at + " (waiting for OTP or abandoned before OTP)" + next
+	}
+	return "pairing key already used" + at + next
+}
+
 func (s *Server) connectXSubmitPair(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Key      string `json:"key"`
@@ -433,7 +449,7 @@ func (s *Server) connectXSubmitPair(w http.ResponseWriter, r *http.Request) {
 		case pairing.ErrExpired:
 			fail(w, http.StatusGone, "pairing key expired")
 		case pairing.ErrUsed:
-			fail(w, http.StatusConflict, "pairing key already used")
+			fail(w, http.StatusConflict, pairingUsedMessage(rec))
 		default:
 			fail(w, sshsecure.HTTPStatus(err), sshsecure.FormatError(err))
 		}
@@ -510,9 +526,9 @@ func (s *Server) connectXSubmitPair(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) connectXVerifyOTP(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		ChallengeID    string `json:"challenge_id"`
-		OTP            string `json:"otp"`
-		AccessMinutes  int    `json:"access_minutes"`
+		ChallengeID   string `json:"challenge_id"`
+		OTP           string `json:"otp"`
+		AccessMinutes int    `json:"access_minutes"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil || in.ChallengeID == "" {
 		fail(w, http.StatusBadRequest, "challenge_id and otp required")
@@ -719,9 +735,30 @@ func (s *Server) connectXAuthorizeConnect(w http.ResponseWriter, r *http.Request
 	// Never log guest password. Idle-only session after successful login.
 	_ = in.AccessMinutes
 	if err := s.verifyGuestUserPassword(r, inst, user, pass); err != nil {
-		fail(w, http.StatusUnauthorized, "invalid username or password")
+		var unavailable guestCheckUnavailable
+		if errors.As(err, &unavailable) {
+			fail(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
+		left := s.cxLoginFails.fail(sess.ID)
+		s.audit(r, "connectx.login.fail", sess.InstanceID, "denied", map[string]any{
+			"session_id": sess.ID, "username": user, "source_ip": ip, "attempts_left": left,
+		})
+		if left == 0 {
+			_, _ = s.sshSecure().RevokeSession(sess.ID, "system", "too many failed guest logins")
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":          "too many failed logins — session closed; generate a new pairing key in FileVPS → ConnectX",
+				"session_closed": true,
+			})
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error":         fmt.Sprintf("invalid username or password (%d attempts left)", left),
+			"attempts_left": left,
+		})
 		return
 	}
+	s.cxLoginFails.clear(sess.ID)
 	_ = s.sshSecure().TouchSession(sess.ID)
 
 	clientRelay := strings.TrimSpace(in.RelayURL)
@@ -754,7 +791,7 @@ func (s *Server) connectXAuthorizeConnect(w http.ResponseWriter, r *http.Request
 	clientSSH := connectXRelaySSHAdvertise()
 	spec := inst.Spec
 	_ = s.Store.QueueOp(inst.WorkerID, proto.Operation{
-		ID: sess.InstanceID + "/" + proto.ActionConnectXAttach + "/" + randHex(4),
+		ID:     sess.InstanceID + "/" + proto.ActionConnectXAttach + "/" + randHex(4),
 		Action: proto.ActionConnectXAttach, InstanceID: sess.InstanceID, Spec: &spec,
 		ConnectXRelayURL: workerRelay, ConnectXRelaySID: relaySID, ConnectXUsername: user,
 		ConnectXRelaySSH: workerSSH, ConnectXHostKey: hostKey,
@@ -778,7 +815,7 @@ func (s *Server) connectXAuthorizeConnect(w http.ResponseWriter, r *http.Request
 		"username": user, "transport": "SSH relay", "status": "Connected",
 		"relay_url": clientRelay, "relay_ssh": clientSSH, "host_key": hostKey,
 		"relay_session_id": relaySID,
-		"access_minutes": sess.AccessMinutes, "deny_profile": connectXDenyProfile(inst.Spec),
+		"access_minutes":   sess.AccessMinutes, "deny_profile": connectXDenyProfile(inst.Spec),
 		"worker_attach": "queued", "expires_at": sess.ExpiresAt,
 		"message": "Secure transport established.",
 	})

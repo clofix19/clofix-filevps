@@ -348,6 +348,7 @@ func (a *Agent) beat(ctx context.Context) error {
 		return err
 	}
 	a.Engine.SetDNSHosts(hr.DNSHosts)
+	a.Engine.SetDNSResolver(guestResolverAddr(hr.DNSResolver, a.Cfg.ControllerURL))
 	a.setLogSources(hr.LogSources)
 	a.Engine.ApplyFirewalls(hr.Firewalls)
 	a.Engine.ApplyEFSShares(hr.EFSShares)

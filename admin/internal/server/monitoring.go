@@ -607,6 +607,9 @@ func (s *Server) runHealthChecks(ctx context.Context) {
 		results = append(results, state)
 	}
 	s.balancers.Unlock()
+	if s.dns != nil {
+		results = append(results, s.dnsHealthStates()...)
+	}
 	jobs := make(chan healthMonitor, len(monitors))
 	output := make(chan healthState, len(monitors))
 	var wg sync.WaitGroup
@@ -639,6 +642,9 @@ func (s *Server) runHealthChecks(ctx context.Context) {
 	seen := map[string]bool{}
 	for _, state := range results {
 		threshold := 2
+		if strings.HasPrefix(state.ID, "dns:") {
+			threshold = 1
+		}
 		if strings.HasPrefix(state.ID, "mon-") {
 			current, ok := d.Monitors[state.ID]
 			var snapshot healthMonitor

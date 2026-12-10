@@ -106,7 +106,7 @@ func TestDNSAutoRecordsFromInventory(t *testing.T) {
 	}
 	hasVPS, hasLB, hasDB, hasCKS, hasCKSSvc, hasCKSIng := false, false, false, false, false, false
 	for _, rec := range view.Records {
-		if rec.Resource == "vps" && rec.Type == "A" && rec.Port != 22000 {
+		if rec.Resource == "vps" && rec.Type == "A" && rec.Port != proto.HostHTTPPort(22000) {
 			t.Fatalf("vps port: %+v", rec)
 		}
 		if rec.Resource == "db" && rec.Type == "A" && rec.Port != proto.HostDatabaseBase+10 {
@@ -114,7 +114,7 @@ func TestDNSAutoRecordsFromInventory(t *testing.T) {
 		}
 	}
 	for _, item := range view.Targets {
-		if item.Resource == "vps" && item.ID == "vps-dns01ab" && item.Port == 22000 {
+		if item.Resource == "vps" && item.ID == "vps-dns01ab" && item.Port == proto.HostHTTPPort(22000) {
 			hasVPS = true
 		}
 		if item.Resource == "lb" && item.ID == "lb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
@@ -185,7 +185,7 @@ func TestDNSAutoRecordsFromInventory(t *testing.T) {
 		t.Fatal(del.Body.String())
 	}
 	zonefile := do(h, "GET", "/api/dns/zonefile", "", tok)
-	if zonefile.Code != 200 || !strings.Contains(zonefile.Header().Get("Content-Type"), "text/plain") || !strings.Contains(zonefile.Body.String(), "$ORIGIN clofix.internal.") || !strings.Contains(zonefile.Body.String(), "vps-dns01ab") || !strings.Contains(zonefile.Body.String(), "IN\tSRV") || !strings.Contains(zonefile.Body.String(), "22000") {
+	if zonefile.Code != 200 || !strings.Contains(zonefile.Header().Get("Content-Type"), "text/plain") || !strings.Contains(zonefile.Body.String(), "$ORIGIN clofix.internal.") || !strings.Contains(zonefile.Body.String(), "vps-dns01ab") || !strings.Contains(zonefile.Body.String(), "IN\tSRV") || !strings.Contains(zonefile.Body.String(), fmt.Sprint(proto.HostHTTPPort(22000))) {
 		t.Fatal(zonefile.Header().Get("Content-Type"), zonefile.Body.String())
 	}
 	if missing := do(h, "DELETE", "/api/dns/records/dns-missing", "", tok); missing.Code != 404 {
@@ -215,10 +215,10 @@ func TestDNSRecordEditAndVPSPortMappings(t *testing.T) {
 			vps = item
 		}
 	}
-	if vps.Port != 22000 {
+	if vps.Port != proto.HostHTTPPort(22000) {
 		t.Fatalf("default vps port: %+v", vps)
 	}
-	need := map[int]string{22000: "SSH", proto.HostHTTPPort(22000): "HTTP", proto.HostHTTPSPort(22000): "HTTPS", proto.HostCustomBase: "Port mapping"}
+	need := map[int]string{proto.HostHTTPPort(22000): "HTTP", proto.HostHTTPSPort(22000): "HTTPS", proto.HostCustomBase: "Port mapping"}
 	found := map[int]string{}
 	for _, p := range vps.Ports {
 		found[p.Port] = p.Label
@@ -227,6 +227,9 @@ func TestDNSRecordEditAndVPSPortMappings(t *testing.T) {
 		if !strings.Contains(found[port], note) {
 			t.Fatalf("missing %d %s in %+v", port, note, vps.Ports)
 		}
+	}
+	if _, ok := found[22000]; ok {
+		t.Fatalf("ssh port must not be a dns target: %+v", vps.Ports)
 	}
 	created := do(h, "POST", "/api/dns/records", fmt.Sprintf(`{"name":"web","resource":"vps","resource_id":"vps-dns01ab","port":%d}`, proto.HostHTTPPort(22000)), tok)
 	if created.Code != 200 || !strings.Contains(created.Body.String(), fmt.Sprintf(`"port":%d`, proto.HostHTTPPort(22000))) {

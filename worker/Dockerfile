@@ -12,6 +12,8 @@ RUN go mod download \
 
 FROM chrislusf/seaweedfs:4.51 AS seaweed
 FROM docker:27-cli AS dockercli
+# Image vulnerability scanner for Docker → Security → Scan image. Pinned by digest.
+FROM aquasec/trivy:0.62.1@sha256:fc10faf341a1d8fa8256c5ff1a6662ef74dd38b65034c8ce42346cf958a02d5d AS trivy
 
 # Pack rootfs with empty mountpoints (tar --exclude=./proc drops the dirs themselves).
 # Ubuntu 24.04 - root-only (strip stock ubuntu user)
@@ -87,7 +89,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -
 # DEV ONLY image. Production workers are installed as a signed package on Ubuntu.
 FROM ubuntu:24.04
 ARG KUBECTL_VERSION=1.31.4
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tar iproute2 nftables util-linux e2fsprogs kmod s3fs openssl curl wget unzip debootstrap \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tar iproute2 nftables util-linux e2fsprogs kmod s3fs openssl curl wget unzip debootstrap tini \
  && mkdir -p /usr/local/lib/clofix /usr/local/lib/clofix/cks-bin \
  && arch="$(dpkg --print-architecture)" \
  && case "$arch" in amd64) karch=amd64 ;; arm64) karch=arm64 ;; *) karch=amd64 ;; esac \
@@ -100,6 +102,7 @@ COPY --from=seaweed /usr/bin/weed /usr/local/bin/weed
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/bin/docker-compose /usr/local/bin/docker-compose
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
 COPY --from=builtin-ubuntu-2404 /tmp/rootfs.tar.gz /opt/clofix/builtin/ubuntu/24.04/rootfs.tar.gz
 COPY --from=builtin-ubuntu-2204 /tmp/rootfs.tar.gz /opt/clofix/builtin/ubuntu/22.04/rootfs.tar.gz
 COPY --from=builtin-clofix-linux /tmp/rootfs.tar.gz /opt/clofix/builtin/clofix-linux/1.0/rootfs.tar.gz

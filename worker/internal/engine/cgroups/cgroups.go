@@ -12,14 +12,15 @@ import (
 )
 
 type Limits struct {
-	MemMax   uint64
-	MemHigh  uint64
-	SwapMax  uint64
-	CPUQuota float64 // cores
-	CPUWeight int64  // 1..10000; 0 = leave default
-	CPUBurst  int64  // usec burst; 0 = omit
-	OOMGroup  bool   // memory.oom.group=1
-	Pids     int64
+	MemMax    uint64
+	MemHigh   uint64
+	SwapMax   uint64
+	CPUQuota  float64 // cores
+	CPUWeight int64   // 1..10000; 0 = leave default
+	CPUBurst  int64   // usec burst; 0 = omit
+	OOMGroup  bool    // memory.oom.group=1
+	Pids      int64
+	CPUSet    string // cpuset.cpus list (e.g. "3" or "2-3"); empty = all host CPUs
 }
 
 type Manager struct{ Root string }
@@ -35,7 +36,50 @@ func (m *Manager) Init() error {
 	}
 	write(filepath.Join(filepath.Dir(m.Root), "cgroup.subtree_control"), "+cpu +memory +pids")
 	write(filepath.Join(m.Root, "cgroup.subtree_control"), "+cpu +memory +pids")
+	// Separate write: an unavailable controller fails the whole line.
+	write(filepath.Join(filepath.Dir(m.Root), "cgroup.subtree_control"), "+cpuset")
+	write(filepath.Join(m.Root, "cgroup.subtree_control"), "+cpuset")
 	return nil
+}
+
+// HostCPUs lists CPUs usable by instance cgroups (parent cpuset, else online CPUs).
+func (m *Manager) HostCPUs() []int {
+	for _, p := range []string{filepath.Join(m.Root, "cpuset.cpus.effective"), "/sys/devices/system/cpu/online"} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if cpus := ParseCPUList(strings.TrimSpace(string(b))); len(cpus) > 0 {
+			return cpus
+		}
+	}
+	return nil
+}
+
+// ParseCPUList parses a kernel CPU list such as "0-3,6,8-9".
+func ParseCPUList(s string) []int {
+	var out []int
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		lo, hi, isRange := strings.Cut(part, "-")
+		a, err := strconv.Atoi(lo)
+		if err != nil {
+			return nil
+		}
+		b := a
+		if isRange {
+			if b, err = strconv.Atoi(hi); err != nil || b < a {
+				return nil
+			}
+		}
+		for i := a; i <= b; i++ {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (m *Manager) path(id string) string { return filepath.Join(m.Root, id) }
@@ -78,6 +122,10 @@ func (m *Manager) Create(id string, l Limits) error {
 	}
 	if l.OOMGroup {
 		_ = set("memory.oom.group", "1")
+	}
+	if l.CPUSet != "" {
+		// Best effort: hosts without the cpuset controller still get cpu.max.
+		_ = set("cpuset.cpus", l.CPUSet)
 	}
 	if l.Pids > 0 {
 		if err := set("pids.max", strconv.FormatInt(l.Pids, 10)); err != nil {

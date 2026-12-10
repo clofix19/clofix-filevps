@@ -7,6 +7,7 @@ import (
 
 	"github.com/clofix/filevps/admin/internal/store"
 	"github.com/clofix/filevps/worker/pkg/proto"
+	"github.com/miekg/dns"
 )
 
 func TestAnswerDNSARecord(t *testing.T) {
@@ -28,15 +29,11 @@ func TestAnswerDNSARecord(t *testing.T) {
 }
 
 func encodeDNSQuery(name string, qtype uint16) []byte {
-	q := make([]byte, 12)
-	q[0], q[1] = 0x12, 0x34
-	q[2], q[3] = 0x01, 0x00
-	q[4], q[5] = 0, 1
-	q = append(q, encodeDNSName(name)...)
-	var tail [4]byte
-	binary.BigEndian.PutUint16(tail[0:2], qtype)
-	binary.BigEndian.PutUint16(tail[2:4], 1)
-	return append(q, tail[:]...)
+	m := new(dns.Msg)
+	m.SetQuestion(dns.Fqdn(name), qtype)
+	m.Id = 0x1234
+	out, _ := m.Pack()
+	return out
 }
 
 func TestDNSHostEntriesFollowCNAME(t *testing.T) {

@@ -48,6 +48,7 @@ type Backup struct {
 	State            string       `json:"state"`
 	Destination      string       `json:"destination"`
 	ConnectionID     string       `json:"connection_id,omitempty"`
+	S3Key            string       `json:"s3_key,omitempty"`
 	WorkerID         string       `json:"worker_id"`
 	EncryptedKey     []byte       `json:"encrypted_key"`
 	Bytes            int64        `json:"bytes"`

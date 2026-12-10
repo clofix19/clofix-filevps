@@ -71,9 +71,12 @@ func TestPairingOneTimeOnly(t *testing.T) {
 	if chal1.ID == "" {
 		t.Fatal("expected challenge")
 	}
-	_, _, err = svc.SubmitPairing(key, "1.1.1.1", "b")
+	used, _, err := svc.SubmitPairing(key, "1.1.1.1", "b")
 	if err != pairing.ErrUsed {
 		t.Fatalf("second pair must fail with ErrUsed, got %v", err)
+	}
+	if used.Status != "pending" || used.UsedAt == nil {
+		t.Fatalf("ErrUsed must return the consumed record, got %+v", used)
 	}
 	if exp := time.Until(rec.ExpiresAt); exp > 5*time.Minute+time.Second || exp < 4*time.Minute {
 		t.Fatalf("pair TTL should be ~5m, expires_in=%v", exp)

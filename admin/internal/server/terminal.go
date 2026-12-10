@@ -196,7 +196,7 @@ func (s *Server) terminalPasswordShell(r *http.Request, conn *websocket.Conn, in
 	hostKey := connectXHostKey()
 	spec := inst.Spec
 	_ = s.Store.QueueOp(inst.WorkerID, proto.Operation{
-		ID: inst.ID + "/" + proto.ActionConnectXAttach + "/" + randHex(4),
+		ID:     inst.ID + "/" + proto.ActionConnectXAttach + "/" + randHex(4),
 		Action: proto.ActionConnectXAttach, InstanceID: inst.ID, Spec: &spec,
 		ConnectXRelayURL: workerRelay, ConnectXRelaySID: relaySID,
 		ConnectXRelaySSH: workerSSH, ConnectXHostKey: hostKey, ConnectXUsername: "root",
@@ -255,7 +255,7 @@ func (s *Server) verifyGuestUserPassword(r *http.Request, inst store.Instance, u
 		s.volumeFileMu.Lock()
 		delete(s.volumeFileWait, opID)
 		s.volumeFileMu.Unlock()
-		return fmt.Errorf("could not queue password check")
+		return guestCheckUnavailable("could not queue password check")
 	}
 	select {
 	case result := <-resultCh:
@@ -270,14 +270,20 @@ func (s *Server) verifyGuestUserPassword(r *http.Request, inst store.Instance, u
 		s.volumeFileMu.Lock()
 		delete(s.volumeFileWait, opID)
 		s.volumeFileMu.Unlock()
-		return fmt.Errorf("password check timed out; try again")
+		return guestCheckUnavailable("password check timed out; try again")
 	case <-r.Context().Done():
 		s.volumeFileMu.Lock()
 		delete(s.volumeFileWait, opID)
 		s.volumeFileMu.Unlock()
-		return fmt.Errorf("request cancelled")
+		return guestCheckUnavailable("request cancelled")
 	}
 }
+
+// guestCheckUnavailable marks a password check that never reached a verdict
+// (queue, timeout, cancel), so callers do not count it as a wrong password.
+type guestCheckUnavailable string
+
+func (e guestCheckUnavailable) Error() string { return string(e) }
 
 func createRelaySession(relayURL string) (string, error) {
 	resp, err := http.Post(relayURL+"/v1/relay/sessions", "application/json", strings.NewReader("{}"))

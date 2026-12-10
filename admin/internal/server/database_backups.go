@@ -345,32 +345,6 @@ func (s *Server) serveEncryptedBackup(w http.ResponseWriter, r *http.Request, ba
 	http.ServeContent(w, r, backup.ID+".enc", backup.Created, file)
 }
 
-func (s *Server) serveDatabaseBackupDownload(w http.ResponseWriter, r *http.Request, backup model.Backup) {
-	file, err := os.Open(s.databaseBackupPath(backup.ID))
-	if err != nil {
-		fail(w, 404, "backup file unavailable")
-		return
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	var key []byte
-	if err != nil || info.Size() != backup.Bytes || s.openDatabase(backup.ID, backup.EncryptedKey, &key) != nil || backup.PlainBytes < 0 {
-		fail(w, 409, "backup metadata or encryption key is invalid")
-		return
-	}
-	reader, err := db.OpenReader(file, backup.Bytes, backup.PlainBytes, key, backup.ID)
-	if err != nil {
-		fail(w, 409, "backup integrity verification failed")
-		return
-	}
-	name := backup.Database + "-" + backup.Created.UTC().Format("20060102-150405") + "." + backup.Format
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, no-store")
-	http.ServeContent(w, r, name, backup.Created, reader)
-}
-
 func (s *Server) databaseDownloadToken(w http.ResponseWriter, r *http.Request) {
 	if !s.databaseAvailable(w) {
 		return
@@ -549,17 +523,16 @@ func (s *Server) processDatabaseStorage(ctx context.Context) {
 			s.removeDatabaseBackupStorage(backup)
 		}
 	}
+	if ctx.Err() == nil {
+		s.migrateLegacyS3Backups()
+	}
 }
 
 func (s *Server) transferDatabaseBackup(backup model.Backup) {
 	config, err := s.S3.GetConnection(backup.ConnectionID)
-	file, openErr := os.Open(s.databaseBackupPath(backup.ID))
-	if err == nil && openErr == nil {
-		err = objectstore.PutReader(config, "database-backups/"+backup.ID+".enc", "application/octet-stream", file, backup.Bytes, backup.SHA256)
-		file.Close()
-	}
-	if openErr != nil {
-		err = openErr
+	key := ""
+	if err == nil {
+		key, err = s.uploadBackupExport(config, backup)
 	}
 	d := s.databases
 	d.Lock()
@@ -573,6 +546,7 @@ func (s *Server) transferDatabaseBackup(backup model.Backup) {
 	if err == nil {
 		current.State = "READY"
 		current.Error = ""
+		current.S3Key = key
 		current.ReservedBytes = current.Bytes
 	} else if current.TransferAttempts >= 5 {
 		current.State = "FAILED"
@@ -589,7 +563,7 @@ func (s *Server) removeDatabaseBackupStorage(backup model.Backup) {
 	var err error
 	if backup.Destination == "s3" && backup.ConnectionID != "" {
 		if config, e := s.S3.GetConnection(backup.ConnectionID); e == nil {
-			err = objectstore.Delete(config, "database-backups/"+backup.ID+".enc", false)
+			err = objectstore.Delete(config, backupS3Key(backup), false)
 		}
 	}
 	if err == nil {

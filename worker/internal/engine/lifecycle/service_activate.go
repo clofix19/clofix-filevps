@@ -67,6 +67,79 @@ func serviceCatalogNeedsApacheMods(serviceID string) bool {
 	}
 }
 
+// apacheAutoTuneScript sizes mpm_prefork to the guest's RAM/CPU. Ubuntu's default
+// MaxRequestWorkers 150 (~18MB per PHP child) swaps a 512MB guest to a standstill.
+func apacheAutoTuneScript() string {
+	return `
+if [ -d /etc/apache2/mods-available ]; then
+  mem_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 512)
+  cpus=$(nproc 2>/dev/null || echo 1)
+  workers=$(( (mem_mb - 160) / 35 ))
+  [ "$workers" -lt 4 ] && workers=4
+  cap=$(( cpus * 16 ))
+  [ "$workers" -gt "$cap" ] && workers=$cap
+  [ "$workers" -gt 150 ] && workers=150
+  spare=$(( workers / 4 )); [ "$spare" -lt 1 ] && spare=1
+  cat >/etc/apache2/conf-available/clofix-mpm-tune.conf <<EOF
+<IfModule mpm_prefork_module>
+  StartServers ${spare}
+  MinSpareServers ${spare}
+  MaxSpareServers $(( spare * 2 ))
+  ServerLimit ${workers}
+  MaxRequestWorkers ${workers}
+  MaxConnectionsPerChild 1000
+</IfModule>
+KeepAliveTimeout 2
+Timeout 60
+EOF
+  command -v a2enconf >/dev/null 2>&1 && a2enconf clofix-mpm-tune >/dev/null 2>&1 || true
+fi
+`
+}
+
+// memoryAutoTuneScript sizes MariaDB/MySQL and PHP opcache to the guest RAM.
+// Distro defaults (128MB buffer pool + 128MB key buffer + 128MB opcache) target
+// dedicated servers and alone exceed half of a 512MB VPS. Dynamic MariaDB
+// variables are applied live so no database restart is needed.
+func memoryAutoTuneScript() string {
+	return `
+mem_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 512)
+if [ "$mem_mb" -le 2048 ]; then pool=$(( mem_mb / 16 )); else pool=$(( mem_mb / 4 )); fi
+[ "$pool" -lt 16 ] && pool=16
+if [ "$mem_mb" -le 1024 ]; then maxconn=40; opc=48; else maxconn=151; opc=128; fi
+for d in /etc/mysql/mariadb.conf.d /etc/mysql/mysql.conf.d; do
+  [ -d "$d" ] || continue
+  cat >"$d/99-clofix-tune.cnf" <<EOF
+[mysqld]
+innodb_buffer_pool_size = ${pool}M
+innodb_log_buffer_size = 4M
+key_buffer_size = 8M
+max_connections = ${maxconn}
+performance_schema = OFF
+table_open_cache = 400
+table_definition_cache = 400
+thread_cache_size = 8
+tmp_table_size = 16M
+max_heap_table_size = 16M
+EOF
+done
+if command -v mysql >/dev/null 2>&1 && mysql --protocol=socket -uroot -e 'SELECT 1' >/dev/null 2>&1; then
+  mysql --protocol=socket -uroot -e "SET GLOBAL innodb_buffer_pool_size=${pool}*1048576; SET GLOBAL key_buffer_size=8388608; SET GLOBAL max_connections=${maxconn}; SET GLOBAL table_open_cache=400; SET GLOBAL thread_cache_size=8" >/dev/null 2>&1 || true
+fi
+for d in /etc/php/*/apache2/conf.d /etc/php/*/fpm/conf.d /etc/php/*/cli/conf.d; do
+  [ -d "$d" ] || continue
+  cat >"$d/99-clofix-tune.ini" <<EOF
+opcache.memory_consumption=${opc}
+opcache.interned_strings_buffer=8
+opcache.max_accelerated_files=4000
+opcache.revalidate_freq=60
+realpath_cache_size=4096k
+realpath_cache_ttl=600
+EOF
+done
+`
+}
+
 // serviceCatalogActivateScript runs after packages are installed: enable web
 // modules/configs and start the dependent daemons so the app is up.
 func serviceCatalogActivateScript(serviceID string) string {
@@ -85,7 +158,9 @@ if command -v a2enmod >/dev/null 2>&1; then
   done
 fi
 `)
+		b.WriteString(apacheAutoTuneScript())
 	}
+	b.WriteString(memoryAutoTuneScript())
 
 	switch serviceID {
 	case "wordpress":
@@ -145,6 +220,26 @@ EOF
     chmod 640 /etc/wordpress/config-default.php
     printf 'database=wordpress\nuser=wordpress\npassword=%s\nurl_path=/wordpress/\n' "$dbpass" >/root/clofix-wordpress-db.txt
     chmod 600 /root/clofix-wordpress-db.txt
+  fi
+  # Site URL follows the visited name (localhost:PORT or a CloFix DNS name, http or https).
+  # Only known hosts are accepted so a forged Host header cannot rewrite links.
+  cat >/etc/wordpress/clofix-urls.php <<'EOF'
+<?php
+if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https') {
+    $_SERVER['HTTPS'] = 'on';
+}
+if (!defined('WP_HOME') && !empty($_SERVER['HTTP_HOST'])) {
+    $clofix_host = strtolower($_SERVER['HTTP_HOST']);
+    if (preg_match('/^(localhost|127\.0\.0\.1|([a-z0-9-]+\.)+clofix\.internal)(:[0-9]{1,5})?$/', $clofix_host)) {
+        $clofix_scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        define('WP_HOME', $clofix_scheme . '://' . $clofix_host . '/wordpress');
+        define('WP_SITEURL', WP_HOME);
+    }
+}
+EOF
+  chmod 644 /etc/wordpress/clofix-urls.php
+  if [ -f /etc/wordpress/config-default.php ] && ! grep -q clofix-urls.php /etc/wordpress/config-default.php; then
+    printf "\nrequire_once('/etc/wordpress/clofix-urls.php');\n" >>/etc/wordpress/config-default.php
   fi
 fi
 `)

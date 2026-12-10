@@ -118,6 +118,9 @@ func RunInit(args []string) error {
 	if err := syscall.Mount("proc", filepath.Join(root, "proc"), "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
 		return fmt.Errorf("mount /proc: %w", err)
 	}
+	if userNSHostUID == 0 {
+		applyGuestSysctls(filepath.Join(root, "proc"))
+	}
 	if err := syscall.Mount("sysfs", filepath.Join(root, "sys"), "sysfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC|syscall.MS_RDONLY, ""); err != nil {
 		// Soft-fail on hosts that disallow sysfs in nested namespaces; CPU sysfs bind may still work on a tmpfs.
 		_ = os.MkdirAll(filepath.Join(root, "sys", "devices", "system", "cpu"), 0o755)
@@ -156,6 +159,7 @@ func RunInit(args []string) error {
 	if err := setupDev(root); err != nil {
 		return fmt.Errorf("setup /dev: %w", err)
 	}
+	argv = wrapWithReaper(argv, installGuestReaper(root))
 	for _, tmp := range []string{"tmp", "var/tmp"} {
 		path := filepath.Join(root, tmp)
 		if err := os.MkdirAll(path, 0o1777); err != nil {
@@ -438,7 +442,7 @@ while ! grep -q " 65536" /proc/self/uid_map 2>/dev/null; do
   [ "$i" -gt 500 ] && echo "fx-init: uid_map timeout" >&2 && exit 1
   sleep 0.01
 done
-exec /.fx-worker fx-confine -- "$@"
+` + guestSysctlShell() + `exec /.fx-worker fx-confine -- "$@"
 `
 	// --net so the network namespace is owned by this user namespace;
 	// otherwise CAP_NET_BIND_SERVICE cannot bind guest :22.
@@ -447,12 +451,57 @@ exec /.fx-worker fx-confine -- "$@"
 	return syscall.Exec("/usr/bin/unshare", args, env)
 }
 
+// guestReaperPath is where the static reaper lives inside the guest. /dev is a
+// per-guest tmpfs, so nothing is written into the user's root filesystem.
+const guestReaperPath = "/dev/.clofix-init"
+
+var hostReaperCandidates = []string{"/usr/bin/tini-static", "/usr/local/lib/clofix/tini-static"}
+
+// installGuestReaper copies a static tini into the guest /dev tmpfs and returns
+// its guest path, or "" when the host has none (guest then runs without a reaper).
+func installGuestReaper(root string) string {
+	for _, src := range hostReaperCandidates {
+		in, err := os.Open(src)
+		if err != nil {
+			continue
+		}
+		dst := filepath.Join(root, strings.TrimPrefix(guestReaperPath, "/"))
+		out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err != nil {
+			in.Close()
+			return ""
+		}
+		_, cpErr := io.Copy(out, in)
+		in.Close()
+		if err := out.Close(); cpErr != nil || err != nil {
+			_ = os.Remove(dst)
+			return ""
+		}
+		return guestReaperPath
+	}
+	return ""
+}
+
+// wrapWithReaper runs argv under the reaper so orphaned daemons' children are
+// collected (a shell or `sleep infinity` as PID 1 never reaps them). Real init
+// systems already reap and are left alone.
+func wrapWithReaper(argv []string, reaper string) []string {
+	if reaper == "" || len(argv) == 0 || argv[0] == "" {
+		return argv
+	}
+	switch filepath.Base(argv[0]) {
+	case "init", "systemd", "tini", "tini-static", "dumb-init", "s6-svscan", "runit", "runit-init":
+		return argv
+	}
+	return append([]string{reaper, "-g", "--"}, argv...)
+}
+
 func setupDev(root string) error {
 	dev := filepath.Join(root, "dev")
 	if err := os.MkdirAll(dev, 0o755); err != nil {
 		return err
 	}
-	if err := syscall.Mount("tmpfs", dev, "tmpfs", syscall.MS_NOSUID|syscall.MS_STRICTATIME, "mode=755,size=1m"); err != nil {
+	if err := syscall.Mount("tmpfs", dev, "tmpfs", syscall.MS_NOSUID|syscall.MS_STRICTATIME, "mode=755,size=4m"); err != nil {
 		return err
 	}
 	// device nodes cannot be created inside a user namespace: bind the harmless host ones
